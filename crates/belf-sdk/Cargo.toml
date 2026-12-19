@@ -1,0 +1,12 @@
+[package]
+name = "belf-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Language-neutral module tooling for the BELF platform"
+
+[lib]
+name = "belf_sdk"
+path = "src/lib.rs"
+
