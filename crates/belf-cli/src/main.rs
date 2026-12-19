@@ -3,7 +3,10 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use belf_sdk::{Preset, ResourceKind, ScaffoldOptions, add_resource, scaffold_module};
+use belf_sdk::{
+    Preset, ResourceKind, ScaffoldOptions, add_resource, build_registry, generate_bindings,
+    scaffold_module,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "belf", version, about = "Build and verify BELF modules")]
@@ -134,7 +137,27 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let result = add_resource(&args.path, kind, &args.name)?;
             println!("Added {} {}", result.kind, result.logical_id);
         }
-        Command::Module { .. } | Command::Registry { .. } | Command::Doctor => {}
+        Command::Module {
+            command: ModuleCommand::Generate(args),
+        } => {
+            let result = generate_bindings(&args.path)?;
+            println!(
+                "Generated {} binding files (source {})",
+                result.files.len(),
+                result.source_hash
+            );
+        }
+        Command::Registry {
+            command: RegistryCommand::Build(args),
+        } => {
+            let registry = build_registry(&args.modules_dir, &args.output)?;
+            println!(
+                "Generated registry with {} modules at {}",
+                registry.modules.len(),
+                args.output.display()
+            );
+        }
+        Command::Module { .. } | Command::Doctor => {}
     }
     Ok(())
 }

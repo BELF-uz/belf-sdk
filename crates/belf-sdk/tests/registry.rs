@@ -1,0 +1,175 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use belf_sdk::manifest::DependencyManifest;
+use belf_sdk::{ModuleManifest, Preset, ScaffoldOptions, build_registry, scaffold_module};
+
+static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+
+struct TestDirectory(PathBuf);
+
+impl TestDirectory {
+    fn new(label: &str) -> Self {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "belf-sdk-registry-{label}-{}-{sequence}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn scaffold(&self, id: &str) -> PathBuf {
+        scaffold_module(ScaffoldOptions {
+            module_id: id.to_owned(),
+            preset: Preset::Fullstack,
+            language: None,
+            destination: self.0.join("modules"),
+            in_place: false,
+        })
+        .unwrap()
+        .root
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn registry_entries_and_dependencies_are_sorted_and_output_is_deterministic() {
+    let temp = TestDirectory::new("sorted");
+    temp.scaffold("zeta");
+    let alpha = temp.scaffold("alpha");
+    let beta = temp.scaffold("beta");
+    add_dependency(&alpha, "beta", "^0.1.0");
+    add_dependency(&alpha, "zeta", "^0.1.0");
+    let output = temp.path().join("registry.json");
+
+    let first = build_registry(&temp.path().join("modules"), &output).unwrap();
+    let first_bytes = fs::read(&output).unwrap();
+    let second = build_registry(&temp.path().join("modules"), &output).unwrap();
+
+    assert_eq!(
+        first
+            .modules
+            .iter()
+            .map(|module| module.id.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "beta", "zeta"]
+    );
+    assert_eq!(first.modules[0].dependencies, ["beta", "zeta"]);
+    assert_eq!(first, second);
+    assert_eq!(fs::read(output).unwrap(), first_bytes);
+    assert!(beta.join("belf.module.yaml").is_file());
+}
+
+#[test]
+fn duplicate_module_ids_are_rejected() {
+    let temp = TestDirectory::new("duplicate");
+    let first = scaffold_outside(&temp, "first-source", "calendar");
+    let second = scaffold_outside(&temp, "second-source", "calendar");
+    let modules = temp.path().join("modules");
+    fs::create_dir_all(&modules).unwrap();
+    fs::rename(first, modules.join("one")).unwrap();
+    fs::rename(second, modules.join("two")).unwrap();
+
+    let error = build_registry(&modules, &temp.path().join("registry.json")).unwrap_err();
+
+    assert!(error.to_string().contains("duplicate module ID `calendar`"));
+}
+
+#[test]
+fn missing_dependencies_are_rejected_before_output_is_written() {
+    let temp = TestDirectory::new("missing");
+    let calendar = temp.scaffold("calendar");
+    add_dependency(&calendar, "messaging", "^1.0.0");
+    let output = temp.path().join("registry.json");
+
+    let error = build_registry(&temp.path().join("modules"), &output).unwrap_err();
+
+    assert!(error.to_string().contains("missing dependency `messaging`"));
+    assert!(!output.exists());
+}
+
+#[test]
+fn dependency_cycles_report_the_complete_cycle() {
+    let temp = TestDirectory::new("cycle");
+    let alpha = temp.scaffold("alpha");
+    let beta = temp.scaffold("beta");
+    add_dependency(&alpha, "beta", "^0.1.0");
+    add_dependency(&beta, "alpha", "^0.1.0");
+
+    let error = build_registry(
+        &temp.path().join("modules"),
+        &temp.path().join("registry.json"),
+    )
+    .unwrap_err();
+
+    let message = error.to_string();
+    assert!(message.contains("dependency cycle"));
+    assert!(message.contains("alpha"));
+    assert!(message.contains("beta"));
+}
+
+#[test]
+fn incompatible_dependency_versions_are_rejected() {
+    let temp = TestDirectory::new("compatibility");
+    let calendar = temp.scaffold("calendar");
+    temp.scaffold("messaging");
+    add_dependency(&calendar, "messaging", ">=2.0.0");
+
+    let error = build_registry(
+        &temp.path().join("modules"),
+        &temp.path().join("registry.json"),
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("does not satisfy `>=2.0.0`"));
+}
+
+#[test]
+fn malformed_manifests_are_actionable_registry_errors() {
+    let temp = TestDirectory::new("malformed");
+    let module = temp.path().join("modules/broken");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(module.join("belf.module.yaml"), "id: Broken_Module\n").unwrap();
+
+    let error = build_registry(
+        &temp.path().join("modules"),
+        &temp.path().join("registry.json"),
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("broken/belf.module.yaml"));
+}
+
+fn add_dependency(root: &Path, dependency: &str, version: &str) {
+    let path = root.join("belf.module.yaml");
+    let mut manifest = ModuleManifest::load(&path).unwrap();
+    manifest.depends_on.push(DependencyManifest {
+        id: belf_sdk::ModuleId::parse(dependency).unwrap(),
+        version: version.to_owned(),
+    });
+    fs::write(path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+}
+
+fn scaffold_outside(temp: &TestDirectory, label: &str, id: &str) -> PathBuf {
+    scaffold_module(ScaffoldOptions {
+        module_id: id.to_owned(),
+        preset: Preset::Fullstack,
+        language: None,
+        destination: temp.path().join(label),
+        in_place: false,
+    })
+    .unwrap()
+    .root
+}

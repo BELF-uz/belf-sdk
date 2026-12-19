@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use thiserror::Error;
 
-use crate::contract::{ContractEvent, ContractField, ContractType, ModuleContract, TypeDefinition};
+use crate::contract::{
+    CommandContract, ContractEvent, ContractField, ContractType, ModuleContract, TypeDefinition,
+};
 use crate::manifest::{
     FrontendMenuManifest, FrontendRouteManifest, JobManifest, PermissionManifest, RouteManifest,
     RpcManifest, SubscribedEventManifest,
@@ -156,6 +158,7 @@ pub fn add_resource(
                     .map(str::to_owned)
                     .collect(),
             });
+            plan_route_contract(&mut plan, &root, &logical_id, resource_name)?;
             plan_route_files(&mut plan, &manifest, resource_name)?;
             manifest_changed = true;
         }
@@ -337,6 +340,78 @@ fn has_permission(manifest: &ModuleManifest, id: &str) -> bool {
         .permissions
         .iter()
         .any(|permission| permission.id == id)
+}
+
+fn plan_route_contract(
+    plan: &mut FilePlan,
+    module_root: &Path,
+    logical_id: &str,
+    name: &str,
+) -> Result<(), ResourceError> {
+    let mut contract = ModuleContract::load(&module_root.join("contracts/module.contract.json"))?;
+    let base_name = pascal(name);
+    let input_name = format!("{base_name}Input");
+    let result_name = format!("{base_name}Result");
+    if contract
+        .commands
+        .iter()
+        .any(|command| command.id == logical_id)
+        || contract.types.contains_key(&input_name)
+        || contract.types.contains_key(&result_name)
+    {
+        return Err(ResourceError::AlreadyExists {
+            logical_id: logical_id.to_owned(),
+        });
+    }
+    contract.types.insert(
+        input_name.clone(),
+        TypeDefinition {
+            fields: BTreeMap::from([(
+                "organizationId".to_owned(),
+                ContractField {
+                    raw_kind: "id".to_owned(),
+                    kind: ContractType::Id,
+                    required: true,
+                    items: None,
+                    reference: None,
+                },
+            )]),
+        },
+    );
+    contract.types.insert(
+        result_name.clone(),
+        TypeDefinition {
+            fields: BTreeMap::from([(
+                "entityIds".to_owned(),
+                ContractField {
+                    raw_kind: "array".to_owned(),
+                    kind: ContractType::Array,
+                    required: true,
+                    items: Some("id".to_owned()),
+                    reference: None,
+                },
+            )]),
+        },
+    );
+    contract.commands.push(CommandContract {
+        id: logical_id.to_owned(),
+        input: input_name,
+        output: result_name,
+    });
+    let report = contract.validate();
+    if !report.is_valid() {
+        return Err(ResourceError::InvalidGeneratedState {
+            diagnostics: report
+                .diagnostics
+                .into_iter()
+                .map(|diagnostic| diagnostic.code)
+                .collect(),
+        });
+    }
+    plan.update(
+        PathBuf::from("contracts/module.contract.json"),
+        json_pretty(&contract)?.into_bytes(),
+    )
 }
 
 fn plan_route_files(

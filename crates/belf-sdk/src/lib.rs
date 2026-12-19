@@ -1,9 +1,11 @@
 //! Domain rules and generators for BELF modules.
 
 pub mod contract;
+pub mod generate;
 pub mod identity;
 pub mod manifest;
 pub mod protocol;
+pub mod registry;
 pub mod resource;
 pub mod scaffold;
 mod templates;
@@ -12,11 +14,16 @@ pub use contract::{
     CommandContract, ContractEvent, ContractField, ContractLoadError, ContractType, ModuleContract,
     TypeDefinition,
 };
+pub use generate::{GenerateError, GeneratedFiles, generate_bindings};
 pub use identity::{DerivedNames, ModuleId, ModuleIdError};
 pub use manifest::{
     Diagnostic, DiagnosticSeverity, ManifestLoadError, ModuleManifest, ValidationReport,
 };
 pub use protocol::{MessageKind, ProtocolEnvelope};
+pub use registry::{
+    Registry, RegistryError, RegistryFrontend, RegistryModule, RegistryRoute, RegistryRuntime,
+    build_registry,
+};
 pub use resource::{
     ResourceError, ResourceKind, ResourceKindParseError, ResourceResult, add_resource,
 };
