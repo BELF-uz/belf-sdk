@@ -4,6 +4,8 @@ pub mod contract;
 pub mod identity;
 pub mod manifest;
 pub mod protocol;
+pub mod scaffold;
+mod templates;
 
 pub use contract::{
     CommandContract, ContractEvent, ContractField, ContractLoadError, ContractType, ModuleContract,
@@ -14,3 +16,4 @@ pub use manifest::{
     Diagnostic, DiagnosticSeverity, ManifestLoadError, ModuleManifest, ValidationReport,
 };
 pub use protocol::{MessageKind, ProtocolEnvelope};
+pub use scaffold::{Preset, ScaffoldError, ScaffoldOptions, ScaffoldResult, scaffold_module};

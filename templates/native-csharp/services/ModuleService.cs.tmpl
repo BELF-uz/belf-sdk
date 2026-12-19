@@ -1,0 +1,13 @@
+namespace Belf.Modules.{{pascal_id}}.Services;
+
+public sealed class {{pascal_id}}Service
+{
+    public const string ModuleId = "{{module_id}}";
+
+    public object Describe(string organizationId) => new
+    {
+        ModuleId,
+        OrganizationId = organizationId,
+    };
+}
+

@@ -1,0 +1,16 @@
+export interface {{pascal_id}}ServiceContext {
+  organizationId: string;
+  actorId: string;
+}
+
+export class {{pascal_id}}Service {
+  readonly moduleId = "{{module_id}}";
+
+  describe(context: {{pascal_id}}ServiceContext) {
+    return {
+      moduleId: this.moduleId,
+      organizationId: context.organizationId,
+    };
+  }
+}
+

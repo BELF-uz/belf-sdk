@@ -1,0 +1,20 @@
+# {{display_name}}
+
+BELF module ID: `{{module_id}}` (immutable).
+
+This module follows BELF Module Manifest v1 and Module Protocol v1. Business
+logic belongs in `services/`; HTTP, event, and job adapters invoke services.
+Other modules may consume only generated contracts declared through `dependsOn`.
+
+## Commands
+
+```bash
+belf module validate .
+belf module check .
+belf module generate .
+belf module test .
+belf module package .
+```
+
+See [`docs/MODULE.md`](docs/MODULE.md) for the standard module documentation.
+

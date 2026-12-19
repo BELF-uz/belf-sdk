@@ -27,6 +27,7 @@ pub struct ModuleManifest {
     pub data: DataManifest,
     pub personal_data: Vec<PersonalDataManifest>,
     pub hooks: HooksManifest,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub frontend: Option<FrontendManifest>,
     pub tests: TestsManifest,
 }

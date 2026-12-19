@@ -1,0 +1,14 @@
+import { lazy } from "react";
+
+const {{pascal_id}}Root = lazy(() =>
+  import("./index.jsx").then((module) => ({ default: module.{{pascal_id}}Root })),
+);
+
+export const routes = [
+  {
+    id: "{{module_id}}",
+    path: "/{{module_id}}",
+    component: {{pascal_id}}Root,
+  },
+];
+

@@ -1,6 +1,9 @@
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use belf_sdk::{Preset, ScaffoldOptions, scaffold_module};
 
 #[derive(Debug, Parser)]
 #[command(name = "belf", version, about = "Build and verify BELF modules")]
@@ -44,7 +47,7 @@ enum ModuleCommand {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
-enum Preset {
+enum PresetArg {
     Fullstack,
     Backend,
     Frontend,
@@ -56,10 +59,10 @@ enum Preset {
 #[derive(Debug, Args)]
 struct NewModuleArgs {
     id: String,
-    #[arg(long, value_enum, default_value_t = Preset::Fullstack)]
-    preset: Preset,
-    #[arg(long, default_value = "typescript")]
-    language: String,
+    #[arg(long, value_enum, default_value_t = PresetArg::Fullstack)]
+    preset: PresetArg,
+    #[arg(long)]
+    language: Option<String>,
     #[arg(long)]
     in_place: bool,
 }
@@ -100,6 +103,44 @@ struct RegistryBuildArgs {
     output: PathBuf,
 }
 
-fn main() {
-    let _cli = Cli::parse();
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    match cli.command {
+        Command::Module {
+            command: ModuleCommand::New(args),
+        } => {
+            let result = scaffold_module(ScaffoldOptions {
+                module_id: args.id,
+                preset: args.preset.into(),
+                language: args.language,
+                destination: std::env::current_dir()?,
+                in_place: args.in_place,
+            })?;
+            println!("Created BELF module at {}", result.root.display());
+        }
+        Command::Module { .. } | Command::Registry { .. } | Command::Doctor => {}
+    }
+    Ok(())
+}
+
+impl From<PresetArg> for Preset {
+    fn from(value: PresetArg) -> Self {
+        match value {
+            PresetArg::Fullstack => Self::Fullstack,
+            PresetArg::Backend => Self::Backend,
+            PresetArg::Frontend => Self::Frontend,
+            PresetArg::Native => Self::Native,
+            PresetArg::Wasm => Self::Wasm,
+            PresetArg::Integration => Self::Integration,
+        }
+    }
 }

@@ -1,0 +1,16 @@
+import type { {{pascal_id}}Service } from "../../services/{{module_id}}-service.js";
+
+export interface {{pascal_id}}RouteGuards {
+  organization(request: unknown): Promise<{ organizationId: string; actorId: string }>;
+  moduleEnabled(organizationId: string, moduleId: "{{module_id}}"): Promise<void>;
+  permission(organizationId: string, actorId: string, permission: string): Promise<void>;
+  contract<T>(request: unknown, contract: string): T;
+}
+
+export function create{{pascal_id}}HttpAdapter(
+  service: {{pascal_id}}Service,
+  guards: {{pascal_id}}RouteGuards,
+) {
+  return { service, guards };
+}
+

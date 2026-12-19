@@ -1,0 +1,8 @@
+export function create{{pascal_id}}Api(hostApi) {
+  return Object.freeze({
+    request(path, options = {}) {
+      return hostApi.request(`/api/modules/{{module_id}}${path}`, options);
+    },
+  });
+}
+
