@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sdk.belf.uz/schemas/belf.module-v1.schema.json",
+  "title": "BELF Module Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "displayName",
+    "version",
+    "compatibility",
+    "runtime",
+    "dependsOn",
+    "permissions",
+    "routes",
+    "events",
+    "jobs",
+    "data",
+    "personalData",
+    "hooks",
+    "tests"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "$ref": "#/$defs/moduleId" },
+    "displayName": { "$ref": "#/$defs/localizedText" },
+    "version": { "type": "string", "minLength": 1 },
+    "compatibility": { "$ref": "#/$defs/compatibility" },
+    "runtime": { "$ref": "#/$defs/runtime" },
+    "dependsOn": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/dependency" }
+    },
+    "permissions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/permission" }
+    },
+    "routes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/route" }
+    },
+    "events": { "$ref": "#/$defs/events" },
+    "jobs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/job" }
+    },
+    "data": { "$ref": "#/$defs/data" },
+    "personalData": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/personalData" }
+    },
+    "hooks": { "$ref": "#/$defs/hooks" },
+    "frontend": { "$ref": "#/$defs/frontend" },
+    "tests": { "$ref": "#/$defs/tests" }
+  },
+  "$defs": {
+    "moduleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "localizedText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["en", "ru"],
+      "properties": {
+        "en": { "type": "string", "minLength": 1 },
+        "ru": { "type": "string", "minLength": 1 }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["core", "protocol"],
+      "properties": {
+        "core": { "type": "string", "minLength": 1 },
+        "protocol": { "const": 1 }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "language", "entrypoint"],
+      "properties": {
+        "kind": { "enum": ["node", "native", "wasm", "remote"] },
+        "language": { "type": "string", "minLength": 1 },
+        "entrypoint": { "type": "string", "minLength": 1 }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "$ref": "#/$defs/moduleId" },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "permission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": { "id": { "type": "string", "minLength": 3 } }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "method", "path", "permission", "handler", "authorization"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "method": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "pattern": "^/" },
+        "permission": { "type": "string", "minLength": 3 },
+        "handler": { "type": "string", "minLength": 1 },
+        "authorization": {
+          "type": "array",
+          "prefixItems": [
+            { "const": "organization" },
+            { "const": "module" },
+            { "const": "permission" },
+            { "const": "contract" }
+          ],
+          "minItems": 4,
+          "maxItems": 4
+        }
+      }
+    },
+    "publishedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "contract", "delivery"],
+      "properties": {
+        "id": { "type": "string", "minLength": 3 },
+        "contract": { "type": "string", "minLength": 1 },
+        "delivery": { "const": "after-commit" }
+      }
+    },
+    "subscribedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "handler", "idempotent"],
+      "properties": {
+        "id": { "type": "string", "minLength": 3 },
+        "handler": { "type": "string", "minLength": 1 },
+        "idempotent": { "const": true }
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["publishes", "subscribes"],
+      "properties": {
+        "publishes": { "type": "array", "items": { "$ref": "#/$defs/publishedEvent" } },
+        "subscribes": { "type": "array", "items": { "$ref": "#/$defs/subscribedEvent" } }
+      }
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "schedule", "handler"],
+      "properties": {
+        "id": { "type": "string", "minLength": 3 },
+        "schedule": { "type": "string", "minLength": 1 },
+        "handler": { "type": "string", "minLength": 1 }
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tables", "storage", "migrations"],
+      "properties": {
+        "tables": { "type": "array", "items": { "type": "string" } },
+        "storage": { "type": "array", "items": { "type": "string" } },
+        "migrations": { "const": "forward-only" }
+      }
+    },
+    "personalData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "fields", "exportable", "erasable"],
+      "properties": {
+        "category": { "type": "string", "minLength": 1 },
+        "fields": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "exportable": { "type": "boolean" },
+        "erasable": { "type": "boolean" }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "onEnable": { "type": "string", "minLength": 1 },
+        "onDisable": { "type": "string", "minLength": 1 },
+        "exportPersonalData": { "type": "string", "minLength": 1 },
+        "deletePersonalData": { "type": "string", "minLength": 1 }
+      }
+    },
+    "frontendRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "component"],
+      "properties": {
+        "id": { "type": "string" },
+        "path": { "type": "string" },
+        "component": { "type": "string" }
+      }
+    },
+    "frontendMenu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "route", "label"],
+      "properties": {
+        "id": { "type": "string" },
+        "route": { "type": "string" },
+        "label": { "type": "string" }
+      }
+    },
+    "frontend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entrypoint", "routes", "menu", "translations"],
+      "properties": {
+        "entrypoint": { "type": "string", "minLength": 1 },
+        "routes": { "type": "array", "items": { "$ref": "#/$defs/frontendRoute" } },
+        "menu": { "type": "array", "items": { "$ref": "#/$defs/frontendMenu" } },
+        "translations": {
+          "type": "array",
+          "items": { "enum": ["ru", "en"] },
+          "contains": { "const": "ru" },
+          "minContains": 1,
+          "minItems": 2,
+          "uniqueItems": true
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands"],
+      "properties": {
+        "commands": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    }
+  }
+}

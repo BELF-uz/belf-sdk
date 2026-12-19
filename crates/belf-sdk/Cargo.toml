@@ -10,3 +10,10 @@ description = "Language-neutral module tooling for the BELF platform"
 name = "belf_sdk"
 path = "src/lib.rs"
 
+[dependencies]
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
+

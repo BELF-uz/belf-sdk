@@ -1,0 +1,49 @@
+schemaVersion: 1
+id: calendar
+displayName:
+  en: Calendar
+  ru: Календарь
+version: 0.1.0
+compatibility:
+  core: ">=1.0.0, <2.0.0"
+  protocol: 1
+runtime:
+  kind: node
+  language: typescript
+  entrypoint: dist/index.js
+dependsOn: []
+permissions:
+  - id: calendar.read
+routes:
+  - id: list-events
+    method: GET
+    path: /events
+    permission: calendar.read
+    handler: adapters/http/list-events
+    authorization: [organization, module, permission, contract]
+events:
+  publishes:
+    - id: calendar.event-created
+      contract: EventCreated
+      delivery: after-commit
+  subscribes: []
+jobs: []
+data:
+  tables: [calendar_events]
+  storage: [modules/calendar/]
+  migrations: forward-only
+personalData: []
+hooks: {}
+frontend:
+  entrypoint: frontend/index.jsx
+  routes:
+    - id: calendar
+      path: /calendar
+      component: CalendarPage
+  menu:
+    - id: calendar
+      route: /calendar
+      label: modules.calendar.menu
+  translations: [ru, en]
+tests:
+  commands: ["npm test"]

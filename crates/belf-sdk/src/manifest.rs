@@ -1,0 +1,522 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use semver::{Version, VersionReq};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::{DerivedNames, ModuleId};
+
+pub const MANIFEST_SCHEMA: &str = include_str!("../../../schemas/belf.module-v1.schema.json");
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModuleManifest {
+    pub schema_version: u32,
+    pub id: ModuleId,
+    pub display_name: LocalizedText,
+    pub version: String,
+    pub compatibility: CompatibilityManifest,
+    pub runtime: RuntimeManifest,
+    pub depends_on: Vec<DependencyManifest>,
+    pub permissions: Vec<PermissionManifest>,
+    pub routes: Vec<RouteManifest>,
+    pub events: EventsManifest,
+    pub jobs: Vec<JobManifest>,
+    pub data: DataManifest,
+    pub personal_data: Vec<PersonalDataManifest>,
+    pub hooks: HooksManifest,
+    pub frontend: Option<FrontendManifest>,
+    pub tests: TestsManifest,
+}
+
+impl ModuleManifest {
+    pub fn load(path: &Path) -> Result<Self, ManifestLoadError> {
+        let contents = fs::read_to_string(path).map_err(|source| ManifestLoadError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        serde_yaml::from_str(&contents).map_err(|source| ManifestLoadError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
+    pub fn schema() -> serde_json::Value {
+        serde_json::from_str(MANIFEST_SCHEMA).expect("bundled manifest schema must be valid JSON")
+    }
+
+    pub fn validate(&self) -> ValidationReport {
+        let mut report = ValidationReport::default();
+        let names = DerivedNames::from(&self.id);
+
+        if self.schema_version != 1 {
+            report.error(
+                "BELF-MANIFEST-SCHEMA-VERSION",
+                "schemaVersion",
+                "schemaVersion must be 1",
+            );
+        }
+        if self.display_name.en.trim().is_empty() || self.display_name.ru.trim().is_empty() {
+            report.error(
+                "BELF-MANIFEST-DISPLAY-NAME",
+                "displayName",
+                "displayName must contain non-empty en and ru values",
+            );
+        }
+        if Version::parse(&self.version).is_err() {
+            report.error(
+                "BELF-MANIFEST-VERSION",
+                "version",
+                "version must be a semantic version",
+            );
+        }
+        if VersionReq::parse(&self.compatibility.core).is_err() || self.compatibility.protocol != 1
+        {
+            report.error(
+                "BELF-MANIFEST-COMPATIBILITY",
+                "compatibility",
+                "compatibility.core must be a semantic version range and protocol must be 1",
+            );
+        }
+
+        self.validate_runtime(&mut report);
+        let dependency_ids = self.validate_dependencies(&mut report);
+        let permission_ids = self.validate_permissions(&mut report, &names);
+        self.validate_routes(&mut report, &permission_ids);
+        self.validate_events(&mut report, &dependency_ids, &names);
+        self.validate_jobs(&mut report, &names);
+        self.validate_data(&mut report, &names);
+        self.validate_frontend(&mut report);
+
+        report
+    }
+
+    fn validate_runtime(&self, report: &mut ValidationReport) {
+        if !matches!(
+            self.runtime.kind.as_str(),
+            "node" | "native" | "wasm" | "remote"
+        ) {
+            report.error(
+                "BELF-MANIFEST-RUNTIME",
+                "runtime.kind",
+                "runtime.kind must be node, native, wasm, or remote",
+            );
+        }
+        if self.runtime.language.trim().is_empty()
+            || !is_safe_relative_path(&self.runtime.entrypoint)
+        {
+            report.error(
+                "BELF-MANIFEST-RUNTIME",
+                "runtime",
+                "runtime requires a language and a safe relative entrypoint",
+            );
+        }
+    }
+
+    fn validate_dependencies(&self, report: &mut ValidationReport) -> HashSet<String> {
+        let mut ids = HashSet::new();
+        for (index, dependency) in self.depends_on.iter().enumerate() {
+            if dependency.id == self.id {
+                report.error(
+                    "BELF-MANIFEST-DEPENDENCY-SELF",
+                    format!("dependsOn[{index}].id"),
+                    "a module cannot depend on itself",
+                );
+            }
+            if !ids.insert(dependency.id.to_string()) {
+                report.error(
+                    "BELF-MANIFEST-DEPENDENCY-DUPLICATE",
+                    format!("dependsOn[{index}].id"),
+                    format!("dependency `{}` is declared more than once", dependency.id),
+                );
+            }
+            if VersionReq::parse(&dependency.version).is_err() {
+                report.error(
+                    "BELF-MANIFEST-DEPENDENCY-VERSION",
+                    format!("dependsOn[{index}].version"),
+                    "dependency version must be a semantic version range",
+                );
+            }
+        }
+        ids
+    }
+
+    fn validate_permissions(
+        &self,
+        report: &mut ValidationReport,
+        names: &DerivedNames,
+    ) -> HashSet<String> {
+        let mut ids = HashSet::new();
+        for (index, permission) in self.permissions.iter().enumerate() {
+            if !permission.id.starts_with(&names.permission_prefix)
+                || !ids.insert(permission.id.clone())
+            {
+                let code = if ids.contains(&permission.id) {
+                    "BELF-MANIFEST-DUPLICATE-PERMISSION"
+                } else {
+                    "BELF-MANIFEST-PERMISSION-NAMESPACE"
+                };
+                report.error(
+                    code,
+                    format!("permissions[{index}].id"),
+                    format!(
+                        "permission `{}` must be unique and start with `{}`",
+                        permission.id, names.permission_prefix
+                    ),
+                );
+            }
+        }
+        ids
+    }
+
+    fn validate_routes(&self, report: &mut ValidationReport, permission_ids: &HashSet<String>) {
+        let mut ids = HashSet::new();
+        let mut endpoints = HashSet::new();
+        for (index, route) in self.routes.iter().enumerate() {
+            let endpoint = format!("{} {}", route.method.to_ascii_uppercase(), route.path);
+            if !ids.insert(route.id.clone()) || !endpoints.insert(endpoint) {
+                report.error(
+                    "BELF-MANIFEST-DUPLICATE-ROUTE",
+                    format!("routes[{index}]"),
+                    format!("route `{}` collides with another route", route.id),
+                );
+            }
+            if !permission_ids.contains(&route.permission) {
+                report.error(
+                    "BELF-MANIFEST-ROUTE-PERMISSION",
+                    format!("routes[{index}].permission"),
+                    format!("permission `{}` is not declared", route.permission),
+                );
+            }
+            if !route.path.starts_with('/')
+                || route.path.contains("..")
+                || !is_safe_relative_path(&route.handler)
+            {
+                report.error(
+                    "BELF-MANIFEST-ROUTE",
+                    format!("routes[{index}]"),
+                    "route path and handler must be safe module-local paths",
+                );
+            }
+        }
+    }
+
+    fn validate_events(
+        &self,
+        report: &mut ValidationReport,
+        dependency_ids: &HashSet<String>,
+        names: &DerivedNames,
+    ) {
+        let mut event_ids = HashSet::new();
+        for (index, event) in self.events.publishes.iter().enumerate() {
+            if !event_ids.insert(event.id.clone()) {
+                report.error(
+                    "BELF-MANIFEST-DUPLICATE-EVENT",
+                    format!("events.publishes[{index}].id"),
+                    format!("event `{}` is declared more than once", event.id),
+                );
+            }
+            if !event.id.starts_with(&names.event_prefix) || event.delivery != "after-commit" {
+                report.error(
+                    "BELF-MANIFEST-EVENT",
+                    format!("events.publishes[{index}]"),
+                    "published events must use the module namespace and after-commit delivery",
+                );
+            }
+        }
+        for (index, event) in self.events.subscribes.iter().enumerate() {
+            if !event_ids.insert(event.id.clone()) {
+                report.error(
+                    "BELF-MANIFEST-DUPLICATE-EVENT",
+                    format!("events.subscribes[{index}].id"),
+                    format!("event `{}` is declared more than once", event.id),
+                );
+            }
+            let owner = event.id.split('.').next().unwrap_or_default();
+            if owner != self.id.as_str() && !dependency_ids.contains(owner) {
+                report.error(
+                    "BELF-MANIFEST-DEPENDENCY-UNDECLARED",
+                    format!("events.subscribes[{index}].id"),
+                    format!("event owner `{owner}` is not listed in dependsOn"),
+                );
+            }
+        }
+    }
+
+    fn validate_jobs(&self, report: &mut ValidationReport, names: &DerivedNames) {
+        let mut ids = HashSet::new();
+        for (index, job) in self.jobs.iter().enumerate() {
+            if !job.id.starts_with(&names.event_prefix)
+                || !ids.insert(job.id.clone())
+                || !is_safe_relative_path(&job.handler)
+            {
+                report.error(
+                    "BELF-MANIFEST-JOB",
+                    format!("jobs[{index}]"),
+                    format!("job `{}` must be unique and module-owned", job.id),
+                );
+            }
+        }
+    }
+
+    fn validate_data(&self, report: &mut ValidationReport, names: &DerivedNames) {
+        if self.data.migrations != "forward-only" {
+            report.error(
+                "BELF-MANIFEST-MIGRATIONS",
+                "data.migrations",
+                "data.migrations must be forward-only",
+            );
+        }
+        for (index, table) in self.data.tables.iter().enumerate() {
+            if !table.starts_with(&names.sql_prefix) {
+                report.error(
+                    "BELF-MANIFEST-DATA-OWNERSHIP",
+                    format!("data.tables[{index}]"),
+                    format!("table `{table}` must start with `{}`", names.sql_prefix),
+                );
+            }
+        }
+        for (index, storage) in self.data.storage.iter().enumerate() {
+            if !storage.starts_with(&names.storage_prefix) {
+                report.error(
+                    "BELF-MANIFEST-STORAGE-OWNERSHIP",
+                    format!("data.storage[{index}]"),
+                    format!(
+                        "storage path `{storage}` must start with `{}`",
+                        names.storage_prefix
+                    ),
+                );
+            }
+        }
+    }
+
+    fn validate_frontend(&self, report: &mut ValidationReport) {
+        let Some(frontend) = &self.frontend else {
+            return;
+        };
+        if !is_safe_relative_path(&frontend.entrypoint)
+            || !frontend.translations.iter().any(|locale| locale == "ru")
+            || !frontend.translations.iter().any(|locale| locale == "en")
+        {
+            report.error(
+                "BELF-MANIFEST-FRONTEND",
+                "frontend",
+                "frontend requires a safe entrypoint and ru/en translations",
+            );
+        }
+    }
+}
+
+fn is_safe_relative_path(value: &str) -> bool {
+    let path = Path::new(value);
+    !value.trim().is_empty()
+        && !path.is_absolute()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalizedText {
+    pub en: String,
+    pub ru: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompatibilityManifest {
+    pub core: String,
+    pub protocol: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeManifest {
+    pub kind: String,
+    pub language: String,
+    pub entrypoint: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DependencyManifest {
+    pub id: ModuleId,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionManifest {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteManifest {
+    pub id: String,
+    pub method: String,
+    pub path: String,
+    pub permission: String,
+    pub handler: String,
+    pub authorization: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsManifest {
+    pub publishes: Vec<PublishedEventManifest>,
+    pub subscribes: Vec<SubscribedEventManifest>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishedEventManifest {
+    pub id: String,
+    pub contract: String,
+    pub delivery: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubscribedEventManifest {
+    pub id: String,
+    pub handler: String,
+    pub idempotent: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobManifest {
+    pub id: String,
+    pub schedule: String,
+    pub handler: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DataManifest {
+    pub tables: Vec<String>,
+    pub storage: Vec<String>,
+    pub migrations: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PersonalDataManifest {
+    pub category: String,
+    pub fields: Vec<String>,
+    pub exportable: bool,
+    pub erasable: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HooksManifest {
+    pub on_enable: Option<String>,
+    pub on_disable: Option<String>,
+    pub export_personal_data: Option<String>,
+    pub delete_personal_data: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrontendManifest {
+    pub entrypoint: String,
+    pub routes: Vec<FrontendRouteManifest>,
+    pub menu: Vec<FrontendMenuManifest>,
+    pub translations: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrontendRouteManifest {
+    pub id: String,
+    pub path: String,
+    pub component: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrontendMenuManifest {
+    pub id: String,
+    pub route: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestsManifest {
+    pub commands: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Diagnostic {
+    pub code: String,
+    pub severity: DiagnosticSeverity,
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ValidationReport {
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl ValidationReport {
+    pub fn is_valid(&self) -> bool {
+        !self
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+    }
+
+    pub fn has_code(&self, code: &str) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == code)
+    }
+
+    pub fn error(
+        &mut self,
+        code: impl Into<String>,
+        path: impl Into<String>,
+        message: impl Into<String>,
+    ) {
+        self.diagnostics.push(Diagnostic {
+            code: code.into(),
+            severity: DiagnosticSeverity::Error,
+            path: path.into(),
+            message: message.into(),
+        });
+    }
+
+    pub fn extend(&mut self, other: ValidationReport) {
+        self.diagnostics.extend(other.diagnostics);
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ManifestLoadError {
+    #[error("failed to read manifest `{path}`: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("failed to parse manifest `{path}`: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_yaml::Error,
+    },
+}
