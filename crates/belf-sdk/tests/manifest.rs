@@ -212,3 +212,29 @@ tests:
     assert!(manifest.validate().is_valid());
     assert!(manifest.frontend.is_none());
 }
+
+#[test]
+fn installed_client_requirements_are_namespaced_and_versioned() {
+    let valid = full_manifest().replace(
+        "dependsOn: []\n",
+        "dependsOn: []\nclientRequirements:\n  required: true\n  version: \">=1.4.0, <2.0.0\"\n  capabilities:\n    - calendar.native-notifications\n",
+    );
+    let fixture = ManifestFixture::new(&valid);
+    let manifest = ModuleManifest::load(fixture.path()).unwrap();
+
+    assert!(manifest.validate().is_valid());
+    assert!(manifest.client_requirements.as_ref().unwrap().required);
+    assert!(ModuleManifest::schema()["properties"]["clientRequirements"].is_object());
+
+    let invalid = valid
+        .replace(">=1.4.0, <2.0.0", "not-a-version-range")
+        .replace(
+            "calendar.native-notifications",
+            "employee-monitoring.capture",
+        );
+    let fixture = ManifestFixture::new(&invalid);
+    let manifest = ModuleManifest::load(fixture.path()).unwrap();
+    let report = manifest.validate();
+
+    assert!(report.has_code("BELF-MANIFEST-CLIENT-REQUIREMENTS"));
+}

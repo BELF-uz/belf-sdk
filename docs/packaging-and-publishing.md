@@ -1,0 +1,122 @@
+# Packaging and publishing
+
+`belf module package` turns a strictly valid module directory into a
+reproducible ZIP artifact. Packaging and publishing are separate: the SDK builds
+and hashes, while a controlled service reviews and signs.
+
+## Reproducible archive
+
+For a manifest with `id: calendar` and `version: 1.2.0`:
+
+```bash
+belf module package . --output artifacts
+```
+
+creates `artifacts/calendar-1.2.0.belf.zip`.
+
+Reproducibility rules are:
+
+- strict `belf module check` succeeds first;
+- files are addressed by safe UTF-8 paths relative to the module root;
+- entries are sorted lexically;
+- compression is `Stored` to avoid compressor-version variation;
+- every ZIP timestamp is `1980-01-01 00:00:00`;
+- file permissions are fixed to `0644`;
+- `.git`, `target`, and `node_modules` directories are excluded;
+- prior `*.belf.zip` files and temporary package files are excluded;
+- symlinks and non-regular entries are rejected;
+- `SHA256SUMS` is generated from all other included files.
+
+The checksum file uses the standard form:
+
+```text
+<lowercase-sha256>  belf.module.yaml
+<lowercase-sha256>  contracts/module.contract.json
+```
+
+It does not list itself. The CLI also prints the SHA-256 of the complete archive.
+
+## Inventory
+
+The archive includes regular module files after exclusions, including:
+
+- `belf.module.yaml`;
+- canonical and generated contracts plus `generation.json`;
+- services and adapters;
+- runtime artifacts that exist under the module root;
+- frontend assets;
+- module documentation;
+- migrations, functions, policies, and database tests;
+- declared test sources and runtime project files;
+- the generated checksum manifest.
+
+An archive path named `SHA256SUMS` is reserved so module content cannot replace
+the generated inventory.
+
+## Output path safety
+
+The default output is module-relative `dist`. A relative output may contain only
+normal path components and cannot use `..` to escape the module. An absolute
+output is allowed for CI artifact directories. The final output directory must
+be a normal directory rather than a symlink.
+
+Packaging also relies on strict validation, which rejects symlinks anywhere in
+the module. This prevents an archive from reading a host file through a link.
+
+## Verification
+
+Before publication:
+
+1. recompute every line in `SHA256SUMS` from extracted bytes;
+2. compare the complete archive SHA-256 with release metadata;
+3. confirm manifest ID/version and canonical contract ID/version match;
+4. confirm generated source and file hashes;
+5. run compatibility, dependency, malware, secret, and dependency scans;
+6. reproduce the archive from the approved source commit when policy requires.
+
+Extraction code must reject absolute paths, `..`, duplicate paths, symlinks,
+oversized entries, excessive total size, and unsupported compression before
+writing to disk. Do not extract an untrusted package over an installed module.
+
+## Publishing service
+
+The SDK intentionally accepts no private signing key. A publishing service
+should:
+
+1. receive the unsigned package and build evidence;
+2. verify module ownership and immutable ID policy;
+3. reproduce or independently validate the artifact;
+4. run policy and security review;
+5. create signed release metadata containing module ID, version, protocol/core
+   compatibility, archive hash, publisher, and approval time;
+6. store immutable artifacts and an append-only audit record;
+7. expose a revocation and rollback channel to hosts.
+
+Hosts trust the publishing root, not a key stored in a developer repository.
+
+## Runtime installation
+
+Install packages into a versioned, immutable directory. Build the registry from
+approved versions, verify signatures and hashes, then atomically switch the host
+to the new registry. Keep the prior package and registry for operational
+rollback.
+
+Run database migrations as a separate controlled step before activating code
+that requires them. Because migrations are forward-only, application rollback
+must remain compatible with the migrated schema or use a forward repair.
+
+For an installed-client module, release metadata should also identify the
+compatible client version and capability set declared in `clientRequirements`.
+The browser host continues without that module when no compatible client is
+connected.
+
+## Marketplace review
+
+Third-party publication needs additional review of permissions, personal-data
+declarations, native privileges, frontend origin and CSP, external endpoints,
+dependency provenance, retention, support ownership, and incident response.
+Approval is scoped to an exact package hash and version; a new version repeats
+the review appropriate to its changes.
+
+See [Security model](security.md) for runtime trust boundaries and
+[Testing](testing.md) for the release gate.

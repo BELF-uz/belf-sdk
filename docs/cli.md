@@ -1,0 +1,200 @@
+# CLI reference
+
+The `belf` binary is a Rust command-line tool for module creation, generation,
+validation, testing, registry construction, and packaging.
+
+Build it from the SDK repository:
+
+```bash
+cargo build --release -p belf-cli
+./target/release/belf --help
+```
+
+All module paths default to the current directory unless the command documents
+another default.
+
+## Commands
+
+```text
+belf module new <id> [--preset <preset>] [--language <language>] [--in-place]
+belf module add <kind> <name> [--path <module>]
+belf module generate [path]
+belf module validate [path] [--format human|json]
+belf module check [path] [--format human|json]
+belf module test [path]
+belf module package [path] [--output <directory>]
+belf registry build --modules-dir <directory> --output <file>
+belf doctor
+```
+
+## `belf module new`
+
+Creates the fixed directory structure, canonical manifest, empty contract, a
+uniform `docs/MODULE.md`, and preset-specific source files. By default it creates
+`<current-directory>/<id>`. `--in-place` requires the current destination to be
+empty.
+
+Presets and their v1 language/runtime defaults:
+
+| Preset | Language | Runtime | Frontend |
+| --- | --- | --- | --- |
+| `fullstack` | TypeScript | Node | yes |
+| `backend` | TypeScript | Node | no |
+| `frontend` | TypeScript | Node | yes |
+| `native` | C# | native process | no |
+| `wasm` | Rust | WASM | no |
+| `integration` | JSON descriptor | remote | no |
+
+The optional `--language` must currently equal the preset's supported language.
+This makes unsupported combinations fail before files are written.
+
+Examples:
+
+```bash
+belf module new calendar
+belf module new employee-monitoring --preset native
+mkdir audit-export && cd audit-export
+belf module new audit-export --preset integration --in-place
+```
+
+## `belf module add`
+
+Supported kinds are `route`, `permission`, `event`, `handler`, `job`,
+`migration`, `rpc`, `page`, and `translation`.
+
+```bash
+belf module add route list-events
+belf module add event event-created
+belf module add handler messaging.message-created
+belf module add migration create-events
+belf module add rpc get-events
+belf module add page overview
+belf module add translation status.active
+```
+
+Names use lowercase kebab-case segments. A cross-module handler uses
+`<dependency-id>.<event-name>` and succeeds only when the dependency is present
+in `dependsOn`. Generation refuses collisions and unsafe paths before changing
+files. Manifest, contract, and generated files are planned and committed as one
+operation; user-owned service files are never overwritten.
+
+Resource effects:
+
+| Kind | Primary effects |
+| --- | --- |
+| `route` | Permission, route metadata, command input/result contract, service, adapter. |
+| `permission` | Namespaced manifest permission. |
+| `event` | ID-only contract payload, manifest publication, publisher service. |
+| `handler` | Idempotent subscription, service, event adapter. |
+| `job` | Manifest schedule, service, job adapter. |
+| `migration` | Monotonic forward-only SQL; `create-*` also creates table policy and denial test. |
+| `rpc` | Permission, manifest RPC, `SECURITY INVOKER` SQL, denial test. |
+| `page` | Frontend route, menu item, page, and `ru`/`en` text. |
+| `translation` | Matching keys in Russian and English JSON files. |
+
+## `belf module generate`
+
+Validates the manifest and canonical contract, then generates TypeScript, C#,
+Rust, and Go bindings plus `generation.json`. Output is deterministic and may be
+regenerated at any time.
+
+```bash
+belf module generate
+```
+
+Run this after any manifest or contract change. Strict checking reports stale
+or modified output as `BELF-GENERATED-HASH`.
+
+## `belf module validate`
+
+Performs the source-boundary checks suitable while authoring:
+
+```bash
+belf module validate
+belf module validate ./modules/calendar --format json
+```
+
+It checks structure, identity, manifest and contract semantics, import and SQL
+ownership, authorization order, events, personal-data hooks, and frontend
+isolation. Human output is the default. JSON output serializes
+`{"diagnostics": [...]}` for CI and editors. Any error returns a non-zero exit.
+
+## `belf module check`
+
+Adds release-level checks for uniform documentation, active test layers,
+database denial coverage, and generated file hashes:
+
+```bash
+belf module check
+belf module check --format json
+```
+
+Testing and packaging call this strict level internally, so bypassing it in a
+release script does not bypass the gate.
+
+## `belf module test`
+
+After strict checking, runs `tests.commands` in order with the module root as
+the working directory:
+
+```bash
+belf module test
+```
+
+The runner parses each command into an executable and arguments without an
+implicit shell. Quotes and escapes are supported. To use shell syntax, declare
+the shell explicitly, for example `sh -c 'command-a && command-b'`. A missing
+executable has a dedicated error. A failed command stops the sequence and its
+numeric exit code is returned by `belf` when it fits the platform exit-code
+range.
+
+## `belf module package`
+
+Runs strict checking and writes `<id>-<version>.belf.zip`:
+
+```bash
+belf module package
+belf module package . --output artifacts
+```
+
+Relative output directories must remain below the module root; the default is
+`dist`. Absolute output directories are accepted. The archive has sorted
+entries, a fixed ZIP timestamp, stored compression, fixed file permissions, and
+`SHA256SUMS`. Symlinks, unsafe paths, and reserved checksum paths are rejected.
+See [Packaging and publishing](packaging-and-publishing.md).
+
+## `belf registry build`
+
+Discovers immediate subdirectories containing `belf.module.yaml`, validates
+their manifests and contracts, validates the dependency graph, and writes
+sorted JSON:
+
+```bash
+belf registry build --modules-dir ./modules --output ./generated/modules.json
+```
+
+The command rejects duplicate IDs, symlinked module directories, missing or
+incompatible dependencies, and dependency cycles. Hosts load this file rather
+than maintaining handwritten module lists.
+
+## `belf doctor`
+
+Reports availability and version output for `cargo`, `rustc`, `node`, `npm`,
+`dotnet`, and `go`:
+
+```bash
+belf doctor
+```
+
+The command is informational and reports optional tools as `missing`; it does
+not install or modify a toolchain.
+
+## Exit behavior
+
+- `0`: command completed successfully;
+- `1`: validation, configuration, I/O, missing-tool, generation, registry, or
+  package failure;
+- child code: `module test` propagates a representable non-zero child exit code.
+
+Use the stable codes in [Diagnostic codes](reference/diagnostic-codes.md) rather
+than parsing English diagnostic messages.

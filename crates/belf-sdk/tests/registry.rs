@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use belf_sdk::manifest::DependencyManifest;
+use belf_sdk::manifest::{ClientRequirementsManifest, DependencyManifest};
 use belf_sdk::{ModuleManifest, Preset, ScaffoldOptions, build_registry, scaffold_module};
 
 static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
@@ -150,6 +150,40 @@ fn malformed_manifests_are_actionable_registry_errors() {
     .unwrap_err();
 
     assert!(error.to_string().contains("broken/belf.module.yaml"));
+}
+
+#[test]
+fn registry_projects_sorted_installed_client_requirements() {
+    let temp = TestDirectory::new("client-requirements");
+    let module = temp.scaffold("employee-monitoring");
+    let path = module.join("belf.module.yaml");
+    let mut manifest = ModuleManifest::load(&path).unwrap();
+    manifest.client_requirements = Some(ClientRequirementsManifest {
+        required: true,
+        version: ">=1.4.0, <2.0.0".to_owned(),
+        capabilities: vec![
+            "employee-monitoring.system-events".to_owned(),
+            "employee-monitoring.screen-capture".to_owned(),
+        ],
+    });
+    fs::write(path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+
+    let registry = build_registry(
+        &temp.path().join("modules"),
+        &temp.path().join("registry.json"),
+    )
+    .unwrap();
+    let requirements = registry.modules[0].client_requirements.as_ref().unwrap();
+
+    assert!(requirements.required);
+    assert_eq!(requirements.version, ">=1.4.0, <2.0.0");
+    assert_eq!(
+        requirements.capabilities,
+        [
+            "employee-monitoring.screen-capture",
+            "employee-monitoring.system-events"
+        ]
+    );
 }
 
 fn add_dependency(root: &Path, dependency: &str, version: &str) {

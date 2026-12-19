@@ -353,6 +353,7 @@ fn build_manifest(
             language: language.to_owned(),
             entrypoint,
         },
+        client_requirements: None,
         depends_on: Vec::new(),
         permissions: Vec::new(),
         routes: Vec::new(),

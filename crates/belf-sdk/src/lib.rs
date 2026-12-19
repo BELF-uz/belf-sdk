@@ -21,13 +21,14 @@ pub use contract::{
 pub use generate::{GenerateError, GeneratedFiles, generate_bindings};
 pub use identity::{DerivedNames, ModuleId, ModuleIdError};
 pub use manifest::{
-    Diagnostic, DiagnosticSeverity, ManifestLoadError, ModuleManifest, ValidationReport,
+    ClientRequirementsManifest, Diagnostic, DiagnosticSeverity, ManifestLoadError, ModuleManifest,
+    ValidationReport,
 };
 pub use package::{PackageError, PackageFile, PackageResult, package_module};
 pub use protocol::{MessageKind, ProtocolEnvelope};
 pub use registry::{
-    Registry, RegistryError, RegistryFrontend, RegistryModule, RegistryRoute, RegistryRuntime,
-    build_registry,
+    Registry, RegistryClientRequirements, RegistryError, RegistryFrontend, RegistryModule,
+    RegistryRoute, RegistryRuntime, build_registry,
 };
 pub use resource::{
     ResourceError, ResourceKind, ResourceKindParseError, ResourceResult, add_resource,

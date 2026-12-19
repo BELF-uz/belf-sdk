@@ -26,6 +26,8 @@ pub struct RegistryModule {
     pub manifest: String,
     pub contract: String,
     pub runtime: RegistryRuntime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_requirements: Option<RegistryClientRequirements>,
     pub dependencies: Vec<String>,
     pub permissions: Vec<String>,
     pub routes: Vec<RegistryRoute>,
@@ -34,6 +36,14 @@ pub struct RegistryModule {
     pub jobs: Vec<String>,
     pub rpcs: Vec<String>,
     pub frontend: Option<RegistryFrontend>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryClientRequirements {
+    pub required: bool,
+    pub version: String,
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -340,6 +350,15 @@ fn registry_module(discovered: &DiscoveredModule) -> RegistryModule {
             language: manifest.runtime.language.clone(),
             entrypoint: manifest.runtime.entrypoint.clone(),
         },
+        client_requirements: manifest.client_requirements.as_ref().map(|requirements| {
+            let mut capabilities = requirements.capabilities.clone();
+            capabilities.sort();
+            RegistryClientRequirements {
+                required: requirements.required,
+                version: requirements.version.clone(),
+                capabilities,
+            }
+        }),
         dependencies,
         permissions,
         routes,

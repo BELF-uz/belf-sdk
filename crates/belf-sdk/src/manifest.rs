@@ -19,6 +19,8 @@ pub struct ModuleManifest {
     pub version: String,
     pub compatibility: CompatibilityManifest,
     pub runtime: RuntimeManifest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_requirements: Option<ClientRequirementsManifest>,
     pub depends_on: Vec<DependencyManifest>,
     pub permissions: Vec<PermissionManifest>,
     pub routes: Vec<RouteManifest>,
@@ -85,6 +87,7 @@ impl ModuleManifest {
         }
 
         self.validate_runtime(&mut report);
+        self.validate_client_requirements(&mut report, &names);
         let dependency_ids = self.validate_dependencies(&mut report);
         let permission_ids = self.validate_permissions(&mut report, &names);
         self.validate_routes(&mut report, &permission_ids);
@@ -115,6 +118,29 @@ impl ModuleManifest {
                 "BELF-MANIFEST-RUNTIME",
                 "runtime",
                 "runtime requires a language and a safe relative entrypoint",
+            );
+        }
+    }
+
+    fn validate_client_requirements(&self, report: &mut ValidationReport, names: &DerivedNames) {
+        let Some(requirements) = &self.client_requirements else {
+            return;
+        };
+        let mut capabilities = HashSet::new();
+        let invalid_capability = requirements.capabilities.is_empty()
+            || requirements.capabilities.iter().any(|capability| {
+                !capability.starts_with(&names.permission_prefix)
+                    || !is_capability_id(capability)
+                    || !capabilities.insert(capability)
+            });
+        if VersionReq::parse(&requirements.version).is_err() || invalid_capability {
+            report.error(
+                "BELF-MANIFEST-CLIENT-REQUIREMENTS",
+                "clientRequirements",
+                format!(
+                    "client requirements need a semantic version range and unique capabilities starting with `{}`",
+                    names.permission_prefix
+                ),
             );
         }
     }
@@ -352,6 +378,15 @@ fn is_safe_relative_path(value: &str) -> bool {
             .all(|component| matches!(component, Component::Normal(_)))
 }
 
+fn is_capability_id(value: &str) -> bool {
+    let Some((owner, capability)) = value.split_once('.') else {
+        return false;
+    };
+    !capability.contains('.')
+        && ModuleId::parse(owner).is_ok()
+        && ModuleId::parse(capability).is_ok()
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalizedText {
@@ -372,6 +407,14 @@ pub struct RuntimeManifest {
     pub kind: String,
     pub language: String,
     pub entrypoint: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientRequirementsManifest {
+    pub required: bool,
+    pub version: String,
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
