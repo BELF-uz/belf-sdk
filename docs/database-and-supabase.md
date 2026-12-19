@@ -33,36 +33,35 @@ create table public.calendar_events (
 
 alter table public.calendar_events enable row level security;
 revoke all on table public.calendar_events from anon, authenticated;
-grant select, insert, update, delete on table public.calendar_events
-  to authenticated;
+grant select on table public.calendar_events to authenticated;
 
 commit;
 ```
 
 Adapt columns and constraints to the domain, but retain organization ownership,
-RLS, and explicit grants. Enabling RLS without policies denies access; policies
-then grant only authorized rows and operations.
+RLS, and explicit grants. The generated baseline is deliberately read-only: a
+generic read permission must never authorize inserts, updates, or deletes.
+Enabling RLS without policies denies access; policies then grant only authorized
+rows and operations.
 
 ## RLS policies
 
 Generated policies call a core guard with organization, module ID, and
-permission:
+permission. The baseline creates only a `SELECT` policy:
 
 ```sql
-create policy "calendar_events_update" on public.calendar_events
-for update to authenticated
+create policy "calendar_events_select" on public.calendar_events
+for select to authenticated
 using ((select core.module_access_allowed(
-  organization_id, 'calendar', 'calendar.read'
-)))
-with check ((select core.module_access_allowed(
   organization_id, 'calendar', 'calendar.read'
 )));
 ```
 
-An update policy needs both `USING` and `WITH CHECK`: the first controls which
-existing row can be selected for update, and the second controls the resulting
-row. Define explicit policies for select, insert, update, and delete rather than
-assuming one operation covers another.
+Add a separate namespaced permission, grant, policy, adapter, and denial tests
+for each required write operation. An update policy needs both `USING` and
+`WITH CHECK`: the first controls which existing row can be selected for update,
+and the second controls the resulting row. Never reuse a read permission for a
+write policy.
 
 Do not use deprecated `auth.role()` checks. Target Postgres roles explicitly and
 put organization/module/permission logic in reviewed core helpers. The SDK
@@ -114,8 +113,10 @@ Every module table policy and RPC has three mandatory negative cases:
 3. an actor in an organization where the module is disabled is denied.
 
 Generated pgTAP-style files under `db/tests/` name all three cases. Replace the
-baseline setup with real fixtures and verify both read and write behavior.
-Positive tests are also valuable, but they do not replace denial coverage.
+baseline setup with real fixtures. Each generated case resets organization,
+permission, and module-enabled context so one earlier denial cannot make a later
+case pass for the wrong reason. Verify both read and write behavior. Positive
+tests are also valuable, but they do not replace denial coverage.
 
 ## Migrations
 

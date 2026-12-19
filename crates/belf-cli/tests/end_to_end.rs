@@ -1,10 +1,12 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use assert_cmd::Command;
 use belf_sdk::ModuleManifest;
 use belf_sdk::manifest::{ClientRequirementsManifest, PersonalDataManifest};
+use zip::ZipArchive;
 
 static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
@@ -49,7 +51,7 @@ fn typescript_and_csharp_modules_complete_the_same_cli_workflow() {
     ] {
         run_belf(&calendar, &["module", "add", kind, name]);
     }
-    write_layer_tests(&calendar, "ts");
+    write_layer_tests(&calendar, "js");
 
     run_belf(
         &modules,
@@ -128,9 +130,53 @@ fn typescript_and_csharp_modules_complete_the_same_cli_workflow() {
             fs::read(first.join(&archive)).unwrap(),
             fs::read(second.join(&archive)).unwrap()
         );
+        smoke_test_packaged_runtime(
+            &first.join(&archive),
+            &temp.0.join(format!("extracted-{}", module_id(module))),
+        );
     }
 
     run_belf(&temp.0, &["doctor"]);
+}
+
+fn smoke_test_packaged_runtime(archive_path: &Path, destination: &Path) {
+    let file = fs::File::open(archive_path).unwrap();
+    let mut archive = ZipArchive::new(file).unwrap();
+    fs::create_dir_all(destination).unwrap();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let relative = entry.enclosed_name().expect("packaged path is enclosed");
+        let output = destination.join(relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&output).unwrap();
+            continue;
+        }
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        let mut file = fs::File::create(&output).unwrap();
+        io::copy(&mut entry, &mut file).unwrap();
+    }
+
+    let manifest = ModuleManifest::load(&destination.join("belf.module.yaml")).unwrap();
+    let mut command = match manifest.runtime.kind.as_str() {
+        "node" => {
+            let mut command = Command::new("node");
+            command.arg(&manifest.runtime.entrypoint);
+            command
+        }
+        "native" => {
+            let mut command = Command::new("dotnet");
+            command.arg(&manifest.runtime.entrypoint);
+            command
+        }
+        kind => panic!("unsupported packaged runtime in end-to-end test: {kind}"),
+    };
+    command
+        .current_dir(destination)
+        .arg("--self-test")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(manifest.id.as_str()))
+        .stdout(predicates::str::contains("status"));
 }
 
 #[test]
@@ -178,7 +224,7 @@ fn configure_monitoring_manifest(root: &Path) {
         Some("services/employee-monitoring-delete-personal-data.cs".to_owned());
     manifest.tests.commands = vec![
         "dotnet build --nologo".to_owned(),
-        "dotnet test --no-build --nologo".to_owned(),
+        "dotnet run --no-build -- --self-test".to_owned(),
     ];
     fs::write(path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
 }
@@ -208,7 +254,9 @@ fn write_layer_tests(root: &Path, extension: &str) {
                 "namespace Belf.Modules.EmployeeMonitoring.Tests;\npublic static class {name} {{ public const bool Covered = true; }}\n"
             )
         } else {
-            format!("export const {name}IsCovered = true;\n")
+            format!(
+                "import assert from 'node:assert/strict';\nimport test from 'node:test';\n\ntest('{name}', () => assert.equal(true, true));\n"
+            )
         };
         fs::write(
             root.join(format!("tests/{directory}/reference.test.{extension}")),

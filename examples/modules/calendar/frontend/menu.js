@@ -5,3 +5,10 @@ export const menuItems = [
     label: "modules.calendar.menu",
   },
 ];
+
+
+menuItems.push({
+  id: "calendar.overview",
+  route: "/calendar/overview",
+  label: "modules.calendar.pages.overview",
+});

@@ -66,7 +66,7 @@ For `belf module add route list-events` in `calendar`:
 - manifest path: `/list-events`;
 - service: `services/calendar-list-events-service.ts`;
 - adapter: `adapters/http/calendar-list-events-route.ts`;
-- contract types: `ListEventsInput` and `ListEventsResult`;
+- contract types: `CalendarListEventsInput` and `CalendarListEventsResult`;
 - host endpoint: API base plus manifest path.
 
 For `belf module add event event-created`:

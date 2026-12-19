@@ -3,15 +3,7 @@
   "moduleId": "calendar",
   "version": "0.1.0",
   "types": {
-    "EventCreatedPayload": {
-      "fields": {
-        "entityId": {
-          "type": "id",
-          "required": true
-        }
-      }
-    },
-    "ListEventsInput": {
+    "CalendarListEventsInput": {
       "fields": {
         "organizationId": {
           "type": "id",
@@ -19,7 +11,7 @@
         }
       }
     },
-    "ListEventsResult": {
+    "CalendarListEventsResult": {
       "fields": {
         "entityIds": {
           "type": "array",
@@ -27,13 +19,21 @@
           "items": "id"
         }
       }
+    },
+    "EventCreatedPayload": {
+      "fields": {
+        "entityId": {
+          "type": "id",
+          "required": true
+        }
+      }
     }
   },
   "commands": [
     {
       "id": "calendar.list-events",
-      "input": "ListEventsInput",
-      "output": "ListEventsResult"
+      "input": "CalendarListEventsInput",
+      "output": "CalendarListEventsResult"
     }
   ],
   "events": [

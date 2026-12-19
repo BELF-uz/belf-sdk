@@ -2,7 +2,7 @@ use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ModuleId, ValidationReport};
+use crate::{ContractField, ContractType, ModuleContract, ModuleId, ValidationReport};
 
 pub const PROTOCOL_SCHEMA: &str = include_str!("../../../protocol/module-protocol-v1.schema.json");
 
@@ -121,6 +121,209 @@ impl ProtocolEnvelope {
         }
 
         report
+    }
+
+    pub fn validate_against(&self, contract: &ModuleContract) -> ValidationReport {
+        let mut report = self.validate();
+        if self.module_id != contract.module_id.as_str() {
+            report.error(
+                "BELF-PROTOCOL-CONTRACT",
+                "moduleId",
+                format!(
+                    "message module `{}` does not match contract module `{}`",
+                    self.module_id, contract.module_id
+                ),
+            );
+            return report;
+        }
+
+        let type_name = match self.kind {
+            MessageKind::Command | MessageKind::Result => {
+                match contract
+                    .commands
+                    .iter()
+                    .find(|command| command.id == self.name)
+                {
+                    Some(command) if self.kind == MessageKind::Command => {
+                        Some(command.input.as_str())
+                    }
+                    Some(command) => Some(command.output.as_str()),
+                    None => {
+                        report.error(
+                            "BELF-PROTOCOL-CONTRACT",
+                            "name",
+                            format!(
+                                "command `{}` is not declared by the module contract",
+                                self.name
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            MessageKind::Event => {
+                match contract.events.iter().find(|event| event.id == self.name) {
+                    Some(event) => Some(event.payload.as_str()),
+                    None => {
+                        report.error(
+                            "BELF-PROTOCOL-CONTRACT",
+                            "name",
+                            format!(
+                                "event `{}` is not declared by the module contract",
+                                self.name
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            MessageKind::Error | MessageKind::Health => None,
+        };
+        if let Some(type_name) = type_name {
+            validate_named_payload(contract, type_name, &self.payload, "payload", &mut report);
+        }
+        report
+    }
+}
+
+fn validate_named_payload(
+    contract: &ModuleContract,
+    type_name: &str,
+    value: &Value,
+    path: &str,
+    report: &mut ValidationReport,
+) {
+    let Some(definition) = contract.types.get(type_name) else {
+        report.error(
+            "BELF-PROTOCOL-CONTRACT",
+            path,
+            format!("payload type `{type_name}` is not declared"),
+        );
+        return;
+    };
+    let Some(object) = value.as_object() else {
+        report.error(
+            "BELF-PROTOCOL-CONTRACT",
+            path,
+            format!("payload for `{type_name}` must be an object"),
+        );
+        return;
+    };
+    for (field_name, field) in &definition.fields {
+        let field_path = format!("{path}.{field_name}");
+        match object.get(field_name) {
+            Some(value) => validate_field_value(contract, field, value, &field_path, report),
+            None if field.required => report.error(
+                "BELF-PROTOCOL-CONTRACT",
+                field_path,
+                "required payload field is missing",
+            ),
+            None => {}
+        }
+    }
+    for field_name in object.keys() {
+        if !definition.fields.contains_key(field_name) {
+            report.error(
+                "BELF-PROTOCOL-CONTRACT",
+                format!("{path}.{field_name}"),
+                "payload field is not declared by the named contract type",
+            );
+        }
+    }
+}
+
+fn validate_field_value(
+    contract: &ModuleContract,
+    field: &ContractField,
+    value: &Value,
+    path: &str,
+    report: &mut ValidationReport,
+) {
+    let valid = match field.kind {
+        ContractType::Id => value.as_str().is_some_and(is_opaque_id),
+        ContractType::String | ContractType::Bytes => value.is_string(),
+        ContractType::Boolean => value.is_boolean(),
+        ContractType::Integer => value.as_i64().is_some() || value.as_u64().is_some(),
+        ContractType::Number => value.is_number(),
+        ContractType::Timestamp => value
+            .as_str()
+            .is_some_and(|timestamp| DateTime::parse_from_rfc3339(timestamp).is_ok()),
+        ContractType::Json => true,
+        ContractType::Reference => {
+            if let Some(reference) = field.reference.as_deref() {
+                validate_named_payload(contract, reference, value, path, report);
+                return;
+            }
+            false
+        }
+        ContractType::Array => {
+            let Some(items) = value.as_array() else {
+                report.error(
+                    "BELF-PROTOCOL-CONTRACT",
+                    path,
+                    "payload field must be an array",
+                );
+                return;
+            };
+            let Some(item_type) = field.items.as_deref() else {
+                return;
+            };
+            for (index, item) in items.iter().enumerate() {
+                validate_array_item(
+                    contract,
+                    item_type,
+                    item,
+                    &format!("{path}[{index}]"),
+                    report,
+                );
+            }
+            return;
+        }
+        ContractType::Unsupported => false,
+    };
+    if !valid {
+        report.error(
+            "BELF-PROTOCOL-CONTRACT",
+            path,
+            format!(
+                "payload value does not match contract type `{}`",
+                field.raw_kind
+            ),
+        );
+    }
+}
+
+fn validate_array_item(
+    contract: &ModuleContract,
+    item_type: &str,
+    value: &Value,
+    path: &str,
+    report: &mut ValidationReport,
+) {
+    let valid = match ContractType::parse(item_type) {
+        ContractType::Id => value.as_str().is_some_and(is_opaque_id),
+        ContractType::String | ContractType::Bytes => value.is_string(),
+        ContractType::Boolean => value.is_boolean(),
+        ContractType::Integer => value.as_i64().is_some() || value.as_u64().is_some(),
+        ContractType::Number => value.is_number(),
+        ContractType::Timestamp => value
+            .as_str()
+            .is_some_and(|timestamp| DateTime::parse_from_rfc3339(timestamp).is_ok()),
+        ContractType::Json => true,
+        ContractType::Reference | ContractType::Array | ContractType::Unsupported => {
+            if contract.types.contains_key(item_type) {
+                validate_named_payload(contract, item_type, value, path, report);
+                return;
+            }
+            false
+        }
+    };
+    if !valid {
+        report.error(
+            "BELF-PROTOCOL-CONTRACT",
+            path,
+            format!("array item does not match contract type `{item_type}`"),
+        );
     }
 }
 

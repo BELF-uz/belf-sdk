@@ -59,6 +59,13 @@ limits, correlate results to commands, and reject unsolicited messages. Those
 transport mechanics are host responsibilities rather than fields added to the
 v1 contract.
 
+Envelope validation and contract validation are separate, mandatory steps.
+`ProtocolEnvelope::validate()` checks only the common envelope invariants.
+`ProtocolEnvelope::validate_against(contract)` additionally verifies that the
+named command, result, or event exists in `contracts/module.contract.json` and
+that its payload has exactly the required fields and compatible value shapes.
+A host must call the contract-aware form before dispatching domain work.
+
 An installed client can report its version and capability IDs in an
 authenticated health handshake payload. The host compares that data with the
 module's manifest `clientRequirements`; capability negotiation does not change
@@ -81,12 +88,12 @@ Example:
   "moduleId": "calendar",
   "version": "1.2.0",
   "types": {
-    "ListEventsInput": {
+    "CalendarListEventsInput": {
       "fields": {
         "organizationId": { "type": "id", "required": true }
       }
     },
-    "ListEventsResult": {
+    "CalendarListEventsResult": {
       "fields": {
         "eventIds": { "type": "array", "items": "id", "required": true }
       }
@@ -100,8 +107,8 @@ Example:
   "commands": [
     {
       "id": "calendar.list-events",
-      "input": "ListEventsInput",
-      "output": "ListEventsResult"
+      "input": "CalendarListEventsInput",
+      "output": "CalendarListEventsResult"
     }
   ],
   "events": [

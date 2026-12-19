@@ -10,7 +10,8 @@ user experience.
 For each module with `frontend`, the registry provides:
 
 - the permanent module ID and version;
-- the module runtime and compatibility context;
+- the module runtime plus explicit `compatibility.core` and
+  `compatibility.protocol` values;
 - optional installed-client requirement, version range, and capabilities;
 - the frontend entrypoint;
 - sorted route descriptors;

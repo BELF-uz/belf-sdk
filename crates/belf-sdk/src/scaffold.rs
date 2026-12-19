@@ -17,6 +17,7 @@ static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 const CANONICAL_DIRECTORIES: &[&str] = &[
     "contracts/generated",
+    "runtime",
     "services",
     "adapters/http",
     "adapters/events",
@@ -121,18 +122,9 @@ pub fn scaffold_module(options: ScaffoldOptions) -> Result<ScaffoldResult, Scaff
         return Err(error);
     }
 
-    let destination_existed = root.exists();
-    if destination_existed {
-        fs::remove_dir(&root).map_err(|source| ScaffoldError::Io {
-            action: "replace empty destination",
-            path: root.clone(),
-            source,
-        })?;
-    }
-    if let Err(source) = fs::rename(&staging, &root) {
-        if destination_existed {
-            let _ = fs::create_dir(&root);
-        }
+    if root.exists() {
+        publish_staged_children(&staging, &root)?;
+    } else if let Err(source) = fs::rename(&staging, &root) {
         let _ = fs::remove_dir_all(&staging);
         return Err(ScaffoldError::Io {
             action: "publish scaffold",
@@ -145,6 +137,44 @@ pub fn scaffold_module(options: ScaffoldOptions) -> Result<ScaffoldResult, Scaff
     collect_files(&root, &root, &mut files)?;
     files.sort();
     Ok(ScaffoldResult { root, files })
+}
+
+fn publish_staged_children(staging: &Path, root: &Path) -> Result<(), ScaffoldError> {
+    let mut entries = fs::read_dir(staging)
+        .map_err(|source| ScaffoldError::Io {
+            action: "read staged scaffold",
+            path: staging.to_path_buf(),
+            source,
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|source| ScaffoldError::Io {
+            action: "read staged scaffold entry",
+            path: staging.to_path_buf(),
+            source,
+        })?;
+    entries.sort_by_key(|entry| entry.file_name());
+    let mut installed = Vec::new();
+    for entry in entries {
+        let source_path = entry.path();
+        let target = root.join(entry.file_name());
+        if let Err(source) = fs::rename(&source_path, &target) {
+            for name in installed.iter().rev() {
+                let _ = fs::rename(root.join(name), staging.join(name));
+            }
+            let _ = fs::remove_dir_all(staging);
+            return Err(ScaffoldError::Io {
+                action: "publish staged scaffold entry",
+                path: target,
+                source,
+            });
+        }
+        installed.push(entry.file_name());
+    }
+    fs::remove_dir(staging).map_err(|source| ScaffoldError::Io {
+        action: "remove empty staging directory",
+        path: staging.to_path_buf(),
+        source,
+    })
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf, ScaffoldError> {
@@ -327,10 +357,13 @@ fn build_manifest(
         Preset::Native => format!("bin/Belf.{pascal_id}.Module.dll"),
         Preset::Wasm => format!("dist/{}.wasm", module_id.as_str()),
         Preset::Integration => format!("services/{}-service.json", module_id.as_str()),
-        _ => "dist/index.js".to_owned(),
+        _ => "runtime/index.js".to_owned(),
     };
     let tests = match preset {
-        Preset::Native => vec!["dotnet test".to_owned()],
+        Preset::Native => vec![
+            "dotnet build --nologo".to_owned(),
+            "dotnet run --no-build -- --self-test".to_owned(),
+        ],
         Preset::Wasm => vec!["cargo test".to_owned()],
         Preset::Integration => Vec::new(),
         _ => vec!["npm test".to_owned()],

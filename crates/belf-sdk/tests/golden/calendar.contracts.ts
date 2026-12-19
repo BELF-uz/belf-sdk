@@ -4,20 +4,20 @@
 
 export const MODULE_ID = "calendar" as const;
 
+export interface CalendarListEventsInput {
+  organizationId: string;
+}
+
+export interface CalendarListEventsResult {
+  entityIds: string[];
+}
+
 export interface EventCreatedPayload {
   entityId: string;
 }
 
-export interface ListEventsInput {
-  organizationId: string;
-}
-
-export interface ListEventsResult {
-  entityIds: string[];
-}
-
 export const COMMANDS = {
-  "calendar.list-events": { input: "ListEventsInput", output: "ListEventsResult" },
+  "calendar.list-events": { input: "CalendarListEventsInput", output: "CalendarListEventsResult" },
 } as const;
 
 export const EVENTS = {

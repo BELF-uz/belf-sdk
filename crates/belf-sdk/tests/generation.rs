@@ -144,6 +144,22 @@ fn declared_dependencies_are_the_only_cross_module_binding_imports() {
     }
 }
 
+#[test]
+#[cfg(unix)]
+fn generation_rejects_a_symlinked_contracts_ancestor_before_writing() {
+    let temp = TestDirectory::new("symlinked-contracts");
+    let root = temp.scaffold_calendar();
+    let external = temp.0.join("external-contracts");
+    fs::rename(root.join("contracts"), &external).unwrap();
+    std::os::unix::fs::symlink(&external, root.join("contracts")).unwrap();
+    let before = generated_snapshot_in(&external.join("generated"));
+
+    let error = generate_bindings(&root).unwrap_err();
+
+    assert!(error.to_string().contains("unsafe"));
+    assert_eq!(generated_snapshot_in(&external.join("generated")), before);
+}
+
 fn normalize_hash(contents: &str) -> String {
     contents
         .lines()
@@ -160,7 +176,10 @@ fn normalize_hash(contents: &str) -> String {
 }
 
 fn generated_snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
-    let generated = root.join("contracts/generated");
+    generated_snapshot_in(&root.join("contracts/generated"))
+}
+
+fn generated_snapshot_in(generated: &Path) -> Vec<(String, Vec<u8>)> {
     let mut entries = fs::read_dir(generated)
         .unwrap()
         .map(|entry| entry.unwrap())

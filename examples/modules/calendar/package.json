@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test frontend/tests/*.test.js tests/contracts/*.test.js tests/permissions/*.test.js tests/events/*.test.js tests/integration/*.test.js"
+    "build": "tsc -p tsconfig.json",
+    "test": "node runtime/index.js --self-test && node --test"
   }
 }

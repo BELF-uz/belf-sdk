@@ -9,11 +9,11 @@ public static class ModuleContract
     public const string ModuleId = "calendar";
 }
 
+public sealed record CalendarListEventsInput(string OrganizationId);
+
+public sealed record CalendarListEventsResult(IReadOnlyList<string> EntityIds);
+
 public sealed record EventCreatedPayload(string EntityId);
-
-public sealed record ListEventsInput(string OrganizationId);
-
-public sealed record ListEventsResult(IReadOnlyList<string> EntityIds);
 
 public static class Commands
 {

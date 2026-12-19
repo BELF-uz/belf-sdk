@@ -9,6 +9,6 @@ create table public.calendar_events (
 
 alter table public.calendar_events enable row level security;
 revoke all on table public.calendar_events from anon, authenticated;
-grant select, insert, update, delete on table public.calendar_events to authenticated;
+grant select on table public.calendar_events to authenticated;
 
 commit;

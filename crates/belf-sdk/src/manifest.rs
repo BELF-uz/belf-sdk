@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::path_safety::portable_relative_str;
 use crate::{DerivedNames, ModuleId};
 
 pub const MANIFEST_SCHEMA: &str = include_str!("../../../schemas/belf.module-v1.schema.json");
@@ -42,7 +43,37 @@ impl ModuleManifest {
             path: path.to_path_buf(),
             source,
         })?;
-        serde_yaml::from_str(&contents).map_err(|source| ManifestLoadError::Parse {
+        Self::parse(&contents, path, true)
+    }
+
+    pub(crate) fn load_without_schema(path: &Path) -> Result<Self, ManifestLoadError> {
+        let contents = fs::read_to_string(path).map_err(|source| ManifestLoadError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::parse(&contents, path, false)
+    }
+
+    fn parse(
+        contents: &str,
+        path: &Path,
+        validate_schema: bool,
+    ) -> Result<Self, ManifestLoadError> {
+        if validate_schema {
+            let raw: serde_json::Value =
+                serde_yaml::from_str(contents).map_err(|source| ManifestLoadError::Parse {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+            let violations = crate::schema_validation::validate(&Self::schema(), &raw);
+            if !violations.is_empty() {
+                return Err(ManifestLoadError::Schema {
+                    path: path.to_path_buf(),
+                    violations: violations.join("; "),
+                });
+            }
+        }
+        serde_yaml::from_str(contents).map_err(|source| ManifestLoadError::Parse {
             path: path.to_path_buf(),
             source,
         })
@@ -95,6 +126,7 @@ impl ModuleManifest {
         self.validate_events(&mut report, &dependency_ids, &names);
         self.validate_jobs(&mut report, &names);
         self.validate_data(&mut report, &names);
+        self.validate_hooks(&mut report);
         self.validate_frontend(&mut report);
 
         report
@@ -245,6 +277,7 @@ impl ModuleManifest {
             if !rpc.id.starts_with(&names.event_prefix)
                 || !ids.insert(rpc.id.clone())
                 || !rpc.function.starts_with(&names.sql_prefix)
+                || !is_sql_identifier(&rpc.function)
                 || !functions.insert(rpc.function.clone())
             {
                 report.error(
@@ -302,6 +335,20 @@ impl ModuleManifest {
                     format!("event owner `{owner}` is not listed in dependsOn"),
                 );
             }
+            if !is_safe_relative_path(&event.handler) {
+                report.error(
+                    "BELF-MANIFEST-PATH",
+                    format!("events.subscribes[{index}].handler"),
+                    "event handlers must use a portable module-relative path",
+                );
+            }
+            if !event.idempotent {
+                report.error(
+                    "BELF-EVENT-HANDLER-IDEMPOTENCY",
+                    format!("events.subscribes[{index}].idempotent"),
+                    "event handlers must be declared idempotent",
+                );
+            }
         }
     }
 
@@ -330,7 +377,7 @@ impl ModuleManifest {
             );
         }
         for (index, table) in self.data.tables.iter().enumerate() {
-            if !table.starts_with(&names.sql_prefix) {
+            if !table.starts_with(&names.sql_prefix) || !is_sql_identifier(table) {
                 report.error(
                     "BELF-MANIFEST-DATA-OWNERSHIP",
                     format!("data.tables[{index}]"),
@@ -339,7 +386,7 @@ impl ModuleManifest {
             }
         }
         for (index, storage) in self.data.storage.iter().enumerate() {
-            if !storage.starts_with(&names.storage_prefix) {
+            if !storage.starts_with(&names.storage_prefix) || !is_safe_relative_path(storage) {
                 report.error(
                     "BELF-MANIFEST-STORAGE-OWNERSHIP",
                     format!("data.storage[{index}]"),
@@ -347,6 +394,29 @@ impl ModuleManifest {
                         "storage path `{storage}` must start with `{}`",
                         names.storage_prefix
                     ),
+                );
+            }
+        }
+    }
+
+    fn validate_hooks(&self, report: &mut ValidationReport) {
+        for (name, path) in [
+            ("onEnable", self.hooks.on_enable.as_deref()),
+            ("onDisable", self.hooks.on_disable.as_deref()),
+            (
+                "exportPersonalData",
+                self.hooks.export_personal_data.as_deref(),
+            ),
+            (
+                "deletePersonalData",
+                self.hooks.delete_personal_data.as_deref(),
+            ),
+        ] {
+            if path.is_some_and(|path| !is_safe_relative_path(path)) {
+                report.error(
+                    "BELF-MANIFEST-PATH",
+                    format!("hooks.{name}"),
+                    "hook paths must be portable and module-relative",
                 );
             }
         }
@@ -369,13 +439,18 @@ impl ModuleManifest {
     }
 }
 
-fn is_safe_relative_path(value: &str) -> bool {
-    let path = Path::new(value);
-    !value.trim().is_empty()
-        && !path.is_absolute()
-        && path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
+pub(crate) fn is_safe_relative_path(value: &str) -> bool {
+    !value.trim().is_empty() && portable_relative_str(value)
+}
+
+fn is_sql_identifier(value: &str) -> bool {
+    value
+        .as_bytes()
+        .first()
+        .is_some_and(|byte| byte.is_ascii_lowercase() || *byte == b'_')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 fn is_capability_id(value: &str) -> bool {
@@ -500,9 +575,13 @@ pub struct PersonalDataManifest {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HooksManifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_enable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_disable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export_personal_data: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_personal_data: Option<String>,
 }
 
@@ -604,4 +683,6 @@ pub enum ManifestLoadError {
         #[source]
         source: serde_yaml::Error,
     },
+    #[error("manifest `{path}` does not conform to Manifest v1: {violations}")]
+    Schema { path: PathBuf, violations: String },
 }

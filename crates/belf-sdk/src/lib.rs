@@ -6,11 +6,13 @@ pub mod generate;
 pub mod identity;
 pub mod manifest;
 pub mod package;
+mod path_safety;
 pub mod protocol;
 pub mod registry;
 pub mod resource;
 pub mod runner;
 pub mod scaffold;
+mod schema_validation;
 mod templates;
 pub mod validation;
 
@@ -27,8 +29,8 @@ pub use manifest::{
 pub use package::{PackageError, PackageFile, PackageResult, package_module};
 pub use protocol::{MessageKind, ProtocolEnvelope};
 pub use registry::{
-    Registry, RegistryClientRequirements, RegistryError, RegistryFrontend, RegistryModule,
-    RegistryRoute, RegistryRuntime, build_registry,
+    Registry, RegistryClientRequirements, RegistryCompatibility, RegistryError, RegistryFrontend,
+    RegistryModule, RegistryRoute, RegistryRuntime, build_registry,
 };
 pub use resource::{
     ResourceError, ResourceKind, ResourceKindParseError, ResourceResult, add_resource,

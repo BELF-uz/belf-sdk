@@ -92,6 +92,7 @@ dependencies = [
  "predicates",
  "serde_json",
  "serde_yaml",
+ "zip",
 ]
 
 [[package]]

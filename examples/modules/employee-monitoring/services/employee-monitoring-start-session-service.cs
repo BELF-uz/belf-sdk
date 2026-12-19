@@ -1,6 +1,12 @@
+using Belf.Modules.EmployeeMonitoring.Contracts;
+
 namespace Belf.Modules.EmployeeMonitoring.Services;
 
 public sealed class EmployeeMonitoringStartSessionService
 {
-    public object Execute(string organizationId, string actorId) => new { ModuleId = "employee-monitoring", OrganizationId = organizationId };
+    public Task<EmployeeMonitoringStartSessionResult> ExecuteAsync(EmployeeMonitoringStartSessionInput input, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new EmployeeMonitoringStartSessionResult(Array.Empty<string>()));
+    }
 }

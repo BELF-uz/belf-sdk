@@ -19,4 +19,5 @@ serde_json.workspace = true
 assert_cmd = "2.0"
 predicates = "3.1"
 serde_yaml.workspace = true
+zip.workspace = true
 

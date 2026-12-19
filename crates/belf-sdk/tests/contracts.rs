@@ -132,3 +132,133 @@ fn rejects_event_envelopes_with_non_id_payload_fields() {
 
     assert!(envelope.validate().has_code("BELF-PROTOCOL-EVENT-ID-ONLY"));
 }
+
+#[test]
+fn rejects_contract_identifiers_that_are_not_portable_source_identifiers() {
+    let contract: ModuleContract = serde_json::from_value(json!({
+        "schemaVersion": 1,
+        "moduleId": "calendar",
+        "version": "0.1.0",
+        "types": {
+            "CalendarInput": {
+                "fields": {
+                    "bad-name\";": { "type": "string", "required": true }
+                }
+            },
+            "CalendarOutput": { "fields": {} }
+        },
+        "commands": [{
+            "id": "calendar.valid\";drop",
+            "input": "CalendarInput",
+            "output": "CalendarOutput"
+        }],
+        "events": []
+    }))
+    .unwrap();
+
+    let report = contract.validate();
+
+    assert!(report.has_code("BELF-CONTRACT-FIELD-NAME"));
+    assert!(report.has_code("BELF-CONTRACT-ID"));
+}
+
+#[test]
+fn rejects_field_names_that_collide_after_language_conversion() {
+    let contract: ModuleContract = serde_json::from_value(json!({
+        "schemaVersion": 1,
+        "moduleId": "calendar",
+        "version": "0.1.0",
+        "types": {
+            "CalendarInput": {
+                "fields": {
+                    "employeeId": { "type": "id", "required": true },
+                    "employeeID": { "type": "id", "required": true }
+                }
+            }
+        },
+        "commands": [],
+        "events": []
+    }))
+    .unwrap();
+
+    assert!(
+        contract
+            .validate()
+            .has_code("BELF-CONTRACT-IDENTIFIER-COLLISION")
+    );
+}
+
+#[test]
+fn rejects_type_names_reserved_by_generated_language_surfaces() {
+    let contract: ModuleContract = serde_json::from_value(json!({
+        "schemaVersion": 1,
+        "moduleId": "calendar",
+        "version": "0.1.0",
+        "types": {
+            "Commands": { "fields": {} },
+            "String": { "fields": {} }
+        },
+        "commands": [],
+        "events": []
+    }))
+    .unwrap();
+
+    let report = contract.validate();
+
+    assert_eq!(
+        report
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "BELF-CONTRACT-IDENTIFIER-COLLISION")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn protocol_contract_validation_rejects_unknown_names_and_invalid_named_payloads() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/contracts/calendar.contract.json");
+    let contract = ModuleContract::load(&path).unwrap();
+
+    let mut unknown = valid_envelope();
+    unknown.kind = MessageKind::Command;
+    unknown.name = "calendar.unknown-command".to_owned();
+    unknown.payload = json!({ "organizationId": "org_1" });
+    assert!(
+        unknown
+            .validate_against(&contract)
+            .has_code("BELF-PROTOCOL-CONTRACT")
+    );
+
+    let mut invalid_command = valid_envelope();
+    invalid_command.kind = MessageKind::Command;
+    invalid_command.name = "calendar.create-event".to_owned();
+    invalid_command.payload = json!({
+        "organizationId": "org_1",
+        "startsAt": 123
+    });
+    let report = invalid_command.validate_against(&contract);
+    assert!(report.has_code("BELF-PROTOCOL-CONTRACT"));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.path.contains("payload.title"))
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.path.contains("payload.startsAt"))
+    );
+
+    let mut incomplete_event = valid_envelope();
+    incomplete_event.payload = json!({ "eventId": "evt_123" });
+    assert!(incomplete_event.validate().is_valid());
+    assert!(
+        incomplete_event
+            .validate_against(&contract)
+            .has_code("BELF-PROTOCOL-CONTRACT")
+    );
+}

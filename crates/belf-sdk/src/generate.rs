@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::contract::{ContractField, ContractType, ModuleContract};
+use crate::path_safety::{ensure_existing_parent_directories, ensure_within};
 use crate::{ModuleManifest, ValidationReport};
 
 static GENERATION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -21,6 +22,13 @@ pub struct GeneratedFiles {
 
 pub fn generate_bindings(module_root: &Path) -> Result<GeneratedFiles, GenerateError> {
     let root = absolute_path(module_root)?;
+    for relative in [
+        Path::new("belf.module.yaml"),
+        Path::new("contracts/module.contract.json"),
+    ] {
+        ensure_within(&root, relative)
+            .map_err(|error| GenerateError::UnsafeGeneratedPath(error.path))?;
+    }
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml"))?;
     require_valid("manifest", manifest.validate())?;
     let contract = ModuleContract::load(&root.join("contracts/module.contract.json"))?;
@@ -34,24 +42,7 @@ pub fn generate_bindings(module_root: &Path) -> Result<GeneratedFiles, GenerateE
         });
     }
 
-    let source_hash = canonical_source_hash(&manifest, &contract)?;
-    let mut outputs = BTreeMap::new();
-    outputs.insert(
-        "contracts.ts".to_owned(),
-        generate_typescript(&manifest, &contract, &source_hash),
-    );
-    outputs.insert(
-        "Contracts.cs".to_owned(),
-        generate_csharp(&manifest, &contract, &source_hash),
-    );
-    outputs.insert(
-        "contracts.rs".to_owned(),
-        generate_rust(&manifest, &contract, &source_hash),
-    );
-    outputs.insert(
-        "contracts.go".to_owned(),
-        generate_go(&manifest, &contract, &source_hash),
-    );
+    let (source_hash, mut outputs) = expected_bindings(&manifest, &contract)?;
 
     let file_hashes = outputs
         .iter()
@@ -66,8 +57,9 @@ pub fn generate_bindings(module_root: &Path) -> Result<GeneratedFiles, GenerateE
     };
     outputs.insert("generation.json".to_owned(), json_pretty(&metadata)?);
 
-    let generated_root = root.join("contracts/generated");
-    ensure_generated_directory(&generated_root)?;
+    let generated_relative = Path::new("contracts/generated");
+    ensure_generated_directory(&root, generated_relative)?;
+    let generated_root = root.join(generated_relative);
     let mut files = Vec::new();
     for (name, contents) in outputs {
         let relative = PathBuf::from("contracts/generated").join(&name);
@@ -77,6 +69,31 @@ pub fn generate_bindings(module_root: &Path) -> Result<GeneratedFiles, GenerateE
     files.sort();
 
     Ok(GeneratedFiles { source_hash, files })
+}
+
+pub(crate) fn expected_bindings(
+    manifest: &ModuleManifest,
+    contract: &ModuleContract,
+) -> Result<(String, BTreeMap<String, String>), GenerateError> {
+    let source_hash = canonical_source_hash(manifest, contract)?;
+    let mut outputs = BTreeMap::new();
+    outputs.insert(
+        "contracts.ts".to_owned(),
+        generate_typescript(manifest, contract, &source_hash),
+    );
+    outputs.insert(
+        "Contracts.cs".to_owned(),
+        generate_csharp(manifest, contract, &source_hash),
+    );
+    outputs.insert(
+        "contracts.rs".to_owned(),
+        generate_rust(manifest, contract, &source_hash),
+    );
+    outputs.insert(
+        "contracts.go".to_owned(),
+        generate_go(manifest, contract, &source_hash),
+    );
+    Ok((source_hash, outputs))
 }
 
 fn require_valid(source_kind: &'static str, report: ValidationReport) -> Result<(), GenerateError> {
@@ -514,7 +531,51 @@ fn pascal_identifier(value: &str) -> String {
 }
 
 fn rust_identifier(value: &str) -> String {
-    split_identifier(value).join("_").to_ascii_lowercase()
+    let identifier = split_identifier(value).join("_").to_ascii_lowercase();
+    if matches!(
+        identifier.as_str(),
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+    ) {
+        format!("r#{identifier}")
+    } else {
+        identifier
+    }
 }
 
 fn go_identifier(value: &str) -> String {
@@ -558,15 +619,29 @@ fn snake(value: &str) -> String {
     value.replace('-', "_")
 }
 
-fn ensure_generated_directory(path: &Path) -> Result<(), GenerateError> {
-    if let Ok(metadata) = fs::symlink_metadata(path)
-        && (metadata.file_type().is_symlink() || !metadata.is_dir())
-    {
-        return Err(GenerateError::UnsafeGeneratedPath(path.to_path_buf()));
+fn ensure_generated_directory(root: &Path, relative: &Path) -> Result<(), GenerateError> {
+    ensure_within(root, relative)
+        .map_err(|error| GenerateError::UnsafeGeneratedPath(error.path))?;
+    ensure_existing_parent_directories(root, relative)
+        .map_err(|error| GenerateError::UnsafeGeneratedPath(error.path))?;
+    let path = root.join(relative);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(GenerateError::UnsafeGeneratedPath(path));
+        }
+        Ok(_) => return Ok(()),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(GenerateError::Io {
+                action: "inspect generated directory",
+                path,
+                source,
+            });
+        }
     }
-    fs::create_dir_all(path).map_err(|source| GenerateError::Io {
+    fs::create_dir(&path).map_err(|source| GenerateError::Io {
         action: "create generated directory",
-        path: path.to_path_buf(),
+        path,
         source,
     })
 }

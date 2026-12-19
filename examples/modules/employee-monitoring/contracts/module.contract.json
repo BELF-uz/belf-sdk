@@ -11,7 +11,7 @@
         }
       }
     },
-    "StartSessionInput": {
+    "EmployeeMonitoringStartSessionInput": {
       "fields": {
         "organizationId": {
           "type": "id",
@@ -19,7 +19,7 @@
         }
       }
     },
-    "StartSessionResult": {
+    "EmployeeMonitoringStartSessionResult": {
       "fields": {
         "entityIds": {
           "type": "array",
@@ -32,8 +32,8 @@
   "commands": [
     {
       "id": "employee-monitoring.start-session",
-      "input": "StartSessionInput",
-      "output": "StartSessionResult"
+      "input": "EmployeeMonitoringStartSessionInput",
+      "output": "EmployeeMonitoringStartSessionResult"
     }
   ],
   "events": [

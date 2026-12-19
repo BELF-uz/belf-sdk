@@ -1,5 +1,6 @@
 use regex::Regex;
 
+use crate::manifest::is_safe_relative_path;
 use crate::{ValidationReport, checks::CheckContext};
 
 pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
@@ -24,9 +25,13 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
             context.manifest.hooks.delete_personal_data.as_deref(),
         ),
     ] {
-        if let Some(path) = path
-            && !context.root.join(path).is_file()
-        {
+        if let Some(path) = path {
+            if !is_safe_relative_path(path) {
+                continue;
+            }
+            if context.root.join(path).is_file() {
+                continue;
+            }
             report.error(
                 "BELF-PII-HOOK-MISSING",
                 format!("hooks.{name}"),
@@ -36,6 +41,7 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
     }
 
     if let Some(path) = context.manifest.hooks.on_disable.as_deref()
+        && is_safe_relative_path(path)
         && let Ok(source) = std::fs::read_to_string(context.root.join(path))
     {
         let destructive = Regex::new(r"(?i)\b(drop|truncate|delete\s+from|remove|unlink)\b")

@@ -1,0 +1,14 @@
+using Belf.Modules.{{pascal_id}}.Services;
+
+namespace Belf.Modules.{{pascal_id}}.Tests;
+
+public static class ModuleRuntimeTest
+{
+    public static void Run()
+    {
+        if ({{pascal_id}}Service.ModuleId != "{{module_id}}")
+        {
+            throw new InvalidOperationException("module identity self-test failed");
+        }
+    }
+}

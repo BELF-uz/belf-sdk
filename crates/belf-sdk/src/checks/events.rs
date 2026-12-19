@@ -1,6 +1,21 @@
+use crate::manifest::is_safe_relative_path;
 use crate::{ValidationReport, checks::CheckContext};
 
 pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
+    for (index, route) in context.manifest.routes.iter().enumerate() {
+        if !context
+            .contract
+            .commands
+            .iter()
+            .any(|command| command.id == route.id)
+        {
+            report.error(
+                "BELF-CONTRACT-REFERENCE",
+                format!("routes[{index}].id"),
+                format!("route `{}` has no canonical command", route.id),
+            );
+        }
+    }
     for (index, event) in context.manifest.events.publishes.iter().enumerate() {
         if event.delivery != "after-commit" {
             report.error(
@@ -13,7 +28,7 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
             .contract
             .events
             .iter()
-            .any(|contract| contract.id == event.id)
+            .any(|contract| contract.id == event.id && contract.payload == event.contract)
         {
             report.error(
                 "BELF-EVENT-CONTRACT-MISSING",
@@ -62,11 +77,12 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
 }
 
 fn entrypoint_exists(context: &CheckContext<'_>, logical_path: &str) -> bool {
-    context.root.join(logical_path).is_file()
-        || ["ts", "js", "cs", "rs", "go"].iter().any(|extension| {
-            context
-                .root
-                .join(format!("{logical_path}.{extension}"))
-                .is_file()
-        })
+    is_safe_relative_path(logical_path)
+        && (context.root.join(logical_path).is_file()
+            || ["ts", "js", "cs", "rs", "go"].iter().any(|extension| {
+                context
+                    .root
+                    .join(format!("{logical_path}.{extension}"))
+                    .is_file()
+            }))
 }

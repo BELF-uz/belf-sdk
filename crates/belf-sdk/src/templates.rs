@@ -47,6 +47,16 @@ const TYPESCRIPT_PACKAGE: &[TemplateAsset] = &[
         path: "tsconfig.json",
         contents: include_str!("../../../templates/fullstack-typescript/tsconfig.json.tmpl"),
     },
+    TemplateAsset {
+        path: "runtime/index.js",
+        contents: include_str!("../../../templates/fullstack-typescript/runtime/index.js.tmpl"),
+    },
+    TemplateAsset {
+        path: "tests/integration/runtime.test.js",
+        contents: include_str!(
+            "../../../templates/fullstack-typescript/tests/integration/runtime.test.js.tmpl"
+        ),
+    },
 ];
 
 const FRONTEND: &[TemplateAsset] = &[
@@ -100,6 +110,16 @@ const NATIVE_CSHARP: &[TemplateAsset] = &[
     TemplateAsset {
         path: "Belf.{{pascal_id}}.Module.csproj",
         contents: include_str!("../../../templates/native-csharp/Module.csproj.tmpl"),
+    },
+    TemplateAsset {
+        path: "Program.cs",
+        contents: include_str!("../../../templates/native-csharp/Program.cs.tmpl"),
+    },
+    TemplateAsset {
+        path: "tests/integration/ModuleRuntime.test.cs",
+        contents: include_str!(
+            "../../../templates/native-csharp/tests/integration/ModuleRuntime.test.cs.tmpl"
+        ),
     },
 ];
 

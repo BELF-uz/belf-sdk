@@ -10,7 +10,7 @@ compatibility:
 runtime:
   kind: node
   language: typescript
-  entrypoint: dist/index.js
+  entrypoint: runtime/index.js
 dependsOn: []
 permissions:
 - id: calendar.list-events
@@ -50,11 +50,7 @@ data:
   storage: []
   migrations: forward-only
 personalData: []
-hooks:
-  onEnable: null
-  onDisable: null
-  exportPersonalData: null
-  deletePersonalData: null
+hooks: {}
 frontend:
   entrypoint: frontend/index.jsx
   routes:

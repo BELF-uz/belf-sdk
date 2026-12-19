@@ -45,7 +45,7 @@ pub fn validate_module(module_root: &Path, level: ValidationLevel) -> Validation
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
 
     let manifest_path = root.join("belf.module.yaml");
-    let manifest = match ModuleManifest::load(&manifest_path) {
+    let manifest = match ModuleManifest::load_without_schema(&manifest_path) {
         Ok(manifest) => manifest,
         Err(error) => {
             report.error("BELF-MANIFEST-LOAD", "belf.module.yaml", error.to_string());
@@ -54,9 +54,16 @@ pub fn validate_module(module_root: &Path, level: ValidationLevel) -> Validation
         }
     };
     report.extend(manifest.validate());
+    if let Err(error) = ModuleManifest::load(&manifest_path) {
+        report.error(
+            "BELF-MANIFEST-SCHEMA",
+            "belf.module.yaml",
+            error.to_string(),
+        );
+    }
 
     let contract_path = root.join("contracts/module.contract.json");
-    let contract = match ModuleContract::load(&contract_path) {
+    let contract = match ModuleContract::load_without_schema(&contract_path) {
         Ok(contract) => contract,
         Err(error) => {
             report.error(
@@ -69,6 +76,13 @@ pub fn validate_module(module_root: &Path, level: ValidationLevel) -> Validation
         }
     };
     report.extend(contract.validate());
+    if let Err(error) = ModuleContract::load(&contract_path) {
+        report.error(
+            "BELF-CONTRACT-SCHEMA",
+            "contracts/module.contract.json",
+            error.to_string(),
+        );
+    }
     if manifest.id != contract.module_id || manifest.version != contract.version {
         report.error(
             "BELF-CONTRACT-MANIFEST-MISMATCH",

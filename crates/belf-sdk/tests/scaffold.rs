@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
+use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use belf_sdk::{ModuleContract, ModuleManifest, Preset, ScaffoldOptions, scaffold_module};
@@ -168,6 +172,108 @@ fn in_place_generation_uses_an_existing_empty_directory() {
     assert_eq!(result.root, temp.path());
     assert!(temp.path().join("belf.module.yaml").is_file());
     assert!(!temp.path().join("calendar").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn in_place_generation_preserves_the_destination_directory_inode() {
+    use std::os::unix::fs::MetadataExt;
+
+    let temp = TestDirectory::new("in-place-inode");
+    let inode_before = fs::metadata(temp.path()).unwrap().ino();
+    let mut options = options(temp.path(), "calendar", Preset::Fullstack);
+    options.in_place = true;
+
+    scaffold_module(options).unwrap();
+
+    assert_eq!(fs::metadata(temp.path()).unwrap().ino(), inode_before);
+    assert!(temp.path().join("belf.module.yaml").is_file());
+}
+
+#[test]
+#[cfg(unix)]
+fn in_place_generation_keeps_an_existing_shell_working_directory_usable() {
+    let temp = TestDirectory::new("in-place-shell-cwd");
+    let mut shell = Command::new("sh")
+        .current_dir(temp.path())
+        .arg("-c")
+        .arg("read ready; test -f belf.module.yaml")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut options = options(temp.path(), "calendar", Preset::Fullstack);
+    options.in_place = true;
+
+    scaffold_module(options).unwrap();
+    writeln!(shell.stdin.take().unwrap(), "continue").unwrap();
+
+    assert!(shell.wait().unwrap().success());
+}
+
+#[test]
+fn production_presets_have_runnable_entrypoints_and_real_self_tests() {
+    for (preset, id) in [
+        (Preset::Fullstack, "fullstack-sample"),
+        (Preset::Backend, "backend-sample"),
+        (Preset::Frontend, "frontend-sample"),
+    ] {
+        let temp = TestDirectory::new(id);
+        let result = scaffold_module(options(temp.path(), id, preset)).unwrap();
+        let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+        assert!(result.root.join(&manifest.runtime.entrypoint).is_file());
+        assert!(
+            manifest
+                .tests
+                .commands
+                .iter()
+                .any(|command| command == "npm test")
+        );
+        let package = fs::read_to_string(result.root.join("package.json")).unwrap();
+        assert!(package.contains("--self-test"));
+        assert!(
+            result
+                .root
+                .join("tests/integration/runtime.test.js")
+                .is_file()
+        );
+    }
+
+    let temp = TestDirectory::new("native-runnable");
+    let result = scaffold_module(options(temp.path(), "native-sample", Preset::Native)).unwrap();
+    let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+    let project = fs::read_to_string(result.root.join("Belf.NativeSample.Module.csproj")).unwrap();
+    assert!(project.contains("<OutputType>Exe</OutputType>"));
+    assert!(result.root.join("Program.cs").is_file());
+    assert!(
+        manifest
+            .tests
+            .commands
+            .iter()
+            .any(|command| command.contains("--self-test"))
+    );
+    assert!(
+        result
+            .root
+            .join("tests/integration/ModuleRuntime.test.cs")
+            .is_file()
+    );
+}
+
+#[test]
+fn every_preset_round_trips_through_the_published_manifest_schema() {
+    for (preset, id) in [
+        (Preset::Fullstack, "schema-fullstack"),
+        (Preset::Backend, "schema-backend"),
+        (Preset::Frontend, "schema-frontend"),
+        (Preset::Native, "schema-native"),
+        (Preset::Wasm, "schema-wasm"),
+        (Preset::Integration, "schema-integration"),
+    ] {
+        let temp = TestDirectory::new(id);
+        let result = scaffold_module(options(temp.path(), id, preset)).unwrap();
+
+        ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+    }
 }
 
 #[test]

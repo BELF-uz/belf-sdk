@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
@@ -10,6 +10,7 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
+use crate::path_safety::{create_directory_all_without_symlinks, ensure_within, portable_relative};
 use crate::{
     ManifestLoadError, ModuleManifest, ValidationLevel, ValidationReport, render_human_report,
     validate_module,
@@ -38,6 +39,18 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         return Err(invalid_module(validation));
     }
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml"))?;
+    let runtime_relative = Path::new(&manifest.runtime.entrypoint);
+    ensure_within(&root, runtime_relative).map_err(|_| PackageError::UnsafePath {
+        path: manifest.runtime.entrypoint.clone(),
+    })?;
+    match fs::symlink_metadata(root.join(runtime_relative)) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+        _ => {
+            return Err(PackageError::MissingRuntimeArtifact {
+                path: manifest.runtime.entrypoint,
+            });
+        }
+    }
     let output = resolve_output(&root, output)?;
     ensure_output_directory(&output)?;
     let archive_name = format!("{}-{}.belf.zip", manifest.id, manifest.version);
@@ -45,7 +58,11 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
 
     let mut entries = BTreeMap::new();
     collect_entries(&root, &root, &archive_path, &mut entries)?;
-    if entries.contains_key("SHA256SUMS") {
+    reject_normalized_collisions(&entries)?;
+    if entries
+        .keys()
+        .any(|path| path.eq_ignore_ascii_case("SHA256SUMS"))
+    {
         return Err(PackageError::ReservedPath {
             path: "SHA256SUMS".to_owned(),
         });
@@ -74,6 +91,19 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     })
 }
 
+fn reject_normalized_collisions(entries: &BTreeMap<String, Vec<u8>>) -> Result<(), PackageError> {
+    let mut normalized = BTreeMap::new();
+    for path in entries.keys() {
+        let key = path.to_ascii_lowercase();
+        if let Some(existing) = normalized.insert(key, path) {
+            return Err(PackageError::DuplicatePath {
+                path: format!("{existing} / {path}"),
+            });
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Error)]
 pub enum PackageError {
     #[error("module validation failed:\n{rendered}")]
@@ -94,6 +124,10 @@ pub enum PackageError {
     Symlink { path: String },
     #[error("unsafe package path `{path}`")]
     UnsafePath { path: String },
+    #[error("package paths normalize to the same archive entry `{path}`")]
+    DuplicatePath { path: String },
+    #[error("declared runtime artifact `{path}` is missing or unsafe")]
+    MissingRuntimeArtifact { path: String },
     #[error("module file `{path}` uses a package-reserved path")]
     ReservedPath { path: String },
     #[error("output path `{path}` must be a normal directory")]
@@ -152,7 +186,9 @@ fn collect_entries(
             }
             let contents =
                 fs::read(&path).map_err(|source| io_error("read package file", &path, source))?;
-            entries.insert(display, contents);
+            if entries.insert(display.clone(), contents).is_some() {
+                return Err(PackageError::DuplicatePath { path: display });
+            }
         } else {
             return Err(PackageError::UnsafePath { path: display });
         }
@@ -183,19 +219,69 @@ fn replace_archive(path: &Path, contents: &[u8]) -> Result<(), PackageError> {
     let parent = path.parent().ok_or_else(|| PackageError::InvalidOutput {
         path: path.to_path_buf(),
     })?;
+    let (temporary, mut file) = (0..100)
+        .find_map(|_| {
+            let sequence = PACKAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let temporary = parent.join(format!(
+                ".belf-package-tmp-{}-{sequence}",
+                std::process::id()
+            ));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+            {
+                Ok(file) => Some(Ok((temporary, file))),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => None,
+                Err(source) => Some(Err(io_error(
+                    "create temporary archive",
+                    &temporary,
+                    source,
+                ))),
+            }
+        })
+        .transpose()?
+        .ok_or_else(|| PackageError::InvalidOutput {
+            path: parent.to_path_buf(),
+        })?;
+    if let Err(source) = file.write_all(contents).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&temporary);
+        return Err(io_error("write temporary archive", &temporary, source));
+    }
+    drop(file);
+
     let sequence = PACKAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temporary = parent.join(format!(
-        ".belf-package-tmp-{}-{sequence}",
+    let backup = parent.join(format!(
+        ".belf-package-backup-{}-{sequence}",
         std::process::id()
     ));
-    fs::write(&temporary, contents)
-        .map_err(|source| io_error("write temporary archive", &temporary, source))?;
-    if path.exists() {
-        fs::remove_file(path).map_err(|source| io_error("replace archive", path, source))?;
-    }
+    let had_existing = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            let _ = fs::remove_file(&temporary);
+            return Err(PackageError::InvalidOutput {
+                path: path.to_path_buf(),
+            });
+        }
+        Ok(_) => {
+            fs::rename(path, &backup).map_err(|source| io_error("backup archive", path, source))?;
+            true
+        }
+        Err(source) if source.kind() == io::ErrorKind::NotFound => false,
+        Err(source) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(io_error("inspect archive", path, source));
+        }
+    };
     if let Err(source) = fs::rename(&temporary, path) {
+        if had_existing {
+            let _ = fs::rename(&backup, path);
+        }
         let _ = fs::remove_file(&temporary);
         return Err(io_error("install archive", path, source));
+    }
+    if had_existing {
+        fs::remove_file(&backup)
+            .map_err(|source| io_error("remove archive backup", &backup, source))?;
     }
     Ok(())
 }
@@ -204,10 +290,7 @@ fn resolve_output(root: &Path, output: &Path) -> Result<PathBuf, PackageError> {
     if output.is_absolute() {
         return Ok(output.to_path_buf());
     }
-    if output
-        .components()
-        .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
-    {
+    if portable_relative(output).is_err() {
         return Err(PackageError::UnsafePath {
             path: output.display().to_string(),
         });
@@ -216,40 +299,19 @@ fn resolve_output(root: &Path, output: &Path) -> Result<PathBuf, PackageError> {
 }
 
 fn ensure_output_directory(output: &Path) -> Result<(), PackageError> {
-    match fs::symlink_metadata(output) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            return Err(PackageError::InvalidOutput {
-                path: output.to_path_buf(),
-            });
-        }
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(source) => return Err(io_error("inspect output directory", output, source)),
-    }
-    fs::create_dir_all(output)
-        .map_err(|source| io_error("create output directory", output, source))?;
-    let metadata = fs::symlink_metadata(output)
-        .map_err(|source| io_error("inspect output directory", output, source))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(PackageError::InvalidOutput {
-            path: output.to_path_buf(),
-        });
-    }
-    Ok(())
+    create_directory_all_without_symlinks(output).map_err(|_| PackageError::InvalidOutput {
+        path: output.to_path_buf(),
+    })
 }
 
 fn safe_archive_path(path: &Path) -> Result<String, PackageError> {
-    if path.as_os_str().is_empty()
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
+    if portable_relative(path).is_err() {
         return Err(PackageError::UnsafePath {
             path: path.display().to_string(),
         });
     }
     path.to_str()
-        .map(|path| path.replace('\\', "/"))
+        .map(str::to_owned)
         .ok_or_else(|| PackageError::UnsafePath {
             path: path.display().to_string(),
         })

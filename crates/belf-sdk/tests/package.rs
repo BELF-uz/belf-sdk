@@ -226,6 +226,78 @@ fn relative_output_paths_cannot_escape_the_module_root() {
 
 #[test]
 #[cfg(unix)]
+fn package_rejects_non_portable_archive_names_and_normalization_collisions() {
+    let temp = TestDirectory::new("portable-paths");
+    let root = temp.strict_module();
+
+    for name in ["..\\outside", "line\nbreak", "C:drive"] {
+        let path = root.join(name);
+        fs::write(&path, "unsafe").unwrap();
+        let error = package_module(&root, &temp.0.join("out")).unwrap_err();
+        assert!(matches!(error, PackageError::UnsafePath { .. }), "{error}");
+        fs::remove_file(path).unwrap();
+    }
+
+    fs::create_dir_all(root.join("portable")).unwrap();
+    fs::write(root.join("portable/name"), "first").unwrap();
+    fs::write(root.join("portable\\name"), "second").unwrap();
+    let error = package_module(&root, &temp.0.join("out")).unwrap_err();
+    assert!(matches!(error, PackageError::UnsafePath { .. }), "{error}");
+}
+
+#[test]
+#[cfg(unix)]
+fn package_rejects_case_folded_archive_collisions() {
+    let temp = TestDirectory::new("case-collision");
+    let root = temp.strict_module();
+    fs::write(root.join("Readme.txt"), "first").unwrap();
+    fs::write(root.join("README.TXT"), "second").unwrap();
+
+    let error = package_module(&root, &temp.0.join("out")).unwrap_err();
+
+    assert!(
+        matches!(error, PackageError::DuplicatePath { .. }),
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn package_output_rejects_a_symlinked_ancestor() {
+    let temp = TestDirectory::new("output-parent-symlink");
+    let root = temp.strict_module();
+    let external = temp.0.join("external");
+    fs::create_dir_all(&external).unwrap();
+    let linked_output = temp.0.join("linked-output");
+    std::os::unix::fs::symlink(&external, &linked_output).unwrap();
+
+    let error = package_module(&root, &linked_output.join("artifacts")).unwrap_err();
+
+    assert!(
+        matches!(error, PackageError::InvalidOutput { .. }),
+        "{error}"
+    );
+    assert_eq!(fs::read_dir(external).unwrap().count(), 0);
+}
+
+#[test]
+fn packaging_requires_the_declared_runtime_artifact() {
+    let temp = TestDirectory::new("runtime-artifact");
+    let root = temp.strict_module();
+    let manifest = ModuleManifest::load(&root.join("belf.module.yaml")).unwrap();
+    let entrypoint = root.join(&manifest.runtime.entrypoint);
+    if entrypoint.exists() {
+        fs::remove_file(&entrypoint).unwrap();
+    }
+
+    let error = package_module(&root, &temp.0.join("out")).unwrap_err();
+
+    assert!(matches!(error, PackageError::MissingRuntimeArtifact { .. }));
+    assert!(error.to_string().contains(&manifest.runtime.entrypoint));
+}
+
+#[test]
+#[cfg(unix)]
 fn packaging_stops_at_validation_and_rejects_symlink_escapes() {
     let temp = TestDirectory::new("symlink");
     let root = temp.strict_module();

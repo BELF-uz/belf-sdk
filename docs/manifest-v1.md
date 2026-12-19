@@ -49,7 +49,7 @@ compatibility:
 runtime:
   kind: node
   language: typescript
-  entrypoint: dist/index.js
+  entrypoint: runtime/index.js
 clientRequirements:
   required: false
   version: ">=1.4.0, <2.0.0"
@@ -191,6 +191,9 @@ Each `personalData` entry names a category, its fields, and whether the data is
 exportable and erasable. Any non-empty declaration requires both
 `exportPersonalData` and `deletePersonalData` hook files. `onDisable` must not
 delete data.
+
+Optional hook keys are omitted when unused; they are not written as `null`.
+Every declared hook path must remain within the module root.
 
 ## Frontend declaration
 

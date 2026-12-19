@@ -58,11 +58,9 @@ personalData:
   exportable: true
   erasable: true
 hooks:
-  onEnable: null
-  onDisable: null
   exportPersonalData: services/employee-monitoring-export-personal-data.cs
   deletePersonalData: services/employee-monitoring-delete-personal-data.cs
 tests:
   commands:
   - dotnet build --nologo
-  - dotnet test --no-build --nologo
+  - dotnet run --no-build -- --self-test

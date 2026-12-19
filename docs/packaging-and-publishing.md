@@ -17,7 +17,10 @@ creates `artifacts/calendar-1.2.0.belf.zip`.
 Reproducibility rules are:
 
 - strict `belf module check` succeeds first;
+- the declared runtime entrypoint exists as a regular file;
 - files are addressed by safe UTF-8 paths relative to the module root;
+- portable paths reject backslashes, drive prefixes, control characters,
+  traversal components, platform-reserved names, and case-folded collisions;
 - entries are sorted lexically;
 - compression is `Stored` to avoid compressor-version variation;
 - every ZIP timestamp is `1980-01-01 00:00:00`;
@@ -57,12 +60,16 @@ the generated inventory.
 ## Output path safety
 
 The default output is module-relative `dist`. A relative output may contain only
-normal path components and cannot use `..` to escape the module. An absolute
-output is allowed for CI artifact directories. The final output directory must
-be a normal directory rather than a symlink.
+portable normal path components and cannot use `..` to escape the module. An
+absolute output is allowed for CI artifact directories. Every existing output
+ancestor and the final output directory must be a normal directory rather than
+a symlink. Temporary archives are created exclusively and the completed bytes
+are installed only after they are flushed.
 
 Packaging also relies on strict validation, which rejects symlinks anywhere in
 the module. This prevents an archive from reading a host file through a link.
+The declared runtime artifact is required; packaging never produces a module
+archive that the host cannot start.
 
 ## Verification
 

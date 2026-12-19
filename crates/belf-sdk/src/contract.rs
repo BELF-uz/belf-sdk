@@ -6,7 +6,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{DerivedNames, ModuleId, ValidationReport};
+use crate::{ModuleId, ValidationReport};
 
 pub const CONTRACT_SCHEMA: &str = include_str!("../../../protocol/module-contract-v1.schema.json");
 
@@ -27,7 +27,37 @@ impl ModuleContract {
             path: path.to_path_buf(),
             source,
         })?;
-        serde_json::from_str(&contents).map_err(|source| ContractLoadError::Parse {
+        Self::parse(&contents, path, true)
+    }
+
+    pub(crate) fn load_without_schema(path: &Path) -> Result<Self, ContractLoadError> {
+        let contents = fs::read_to_string(path).map_err(|source| ContractLoadError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::parse(&contents, path, false)
+    }
+
+    fn parse(
+        contents: &str,
+        path: &Path,
+        validate_schema: bool,
+    ) -> Result<Self, ContractLoadError> {
+        if validate_schema {
+            let raw: serde_json::Value =
+                serde_json::from_str(contents).map_err(|source| ContractLoadError::Parse {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+            let violations = crate::schema_validation::validate(&Self::schema(), &raw);
+            if !violations.is_empty() {
+                return Err(ContractLoadError::Schema {
+                    path: path.to_path_buf(),
+                    violations: violations.join("; "),
+                });
+            }
+        }
+        serde_json::from_str(contents).map_err(|source| ContractLoadError::Parse {
             path: path.to_path_buf(),
             source,
         })
@@ -39,8 +69,6 @@ impl ModuleContract {
 
     pub fn validate(&self) -> ValidationReport {
         let mut report = ValidationReport::default();
-        let names = DerivedNames::from(&self.module_id);
-
         if self.schema_version != 1 {
             report.error(
                 "BELF-CONTRACT-SCHEMA-VERSION",
@@ -58,20 +86,53 @@ impl ModuleContract {
 
         for (type_name, definition) in &self.types {
             validate_type_name(type_name, &mut report);
+            if is_reserved_generated_type(type_name) {
+                report.error(
+                    "BELF-CONTRACT-IDENTIFIER-COLLISION",
+                    format!("types.{type_name}"),
+                    format!("type `{type_name}` collides with a generated helper or language type"),
+                );
+            }
+            let mut generated_field_names = HashSet::new();
             for (field_name, field) in &definition.fields {
+                if !is_field_name(field_name) {
+                    report.error(
+                        "BELF-CONTRACT-FIELD-NAME",
+                        format!("types.{type_name}.fields.{field_name}"),
+                        "contract field names must be ASCII lowerCamelCase",
+                    );
+                }
+                let generated = go_field_identifier(field_name);
+                if !generated_field_names.insert(generated.clone()) {
+                    report.error(
+                        "BELF-CONTRACT-IDENTIFIER-COLLISION",
+                        format!("types.{type_name}.fields.{field_name}"),
+                        format!(
+                            "field `{field_name}` collides with another field as generated identifier `{generated}`"
+                        ),
+                    );
+                }
                 validate_field(type_name, field_name, field, &self.types, &mut report);
             }
         }
 
         let mut command_ids = HashSet::new();
         for (index, command) in self.commands.iter().enumerate() {
-            if !command_ids.insert(command.id.clone())
-                || !command.id.starts_with(&names.event_prefix)
-            {
+            if !command_ids.insert(command.id.clone()) {
                 report.error(
                     "BELF-CONTRACT-COMMAND",
                     format!("commands[{index}].id"),
-                    format!("command `{}` must be unique and module-owned", command.id),
+                    format!("command `{}` must be unique", command.id),
+                );
+            }
+            if !is_owned_contract_id(&self.module_id, &command.id) {
+                report.error(
+                    "BELF-CONTRACT-ID",
+                    format!("commands[{index}].id"),
+                    format!(
+                        "command `{}` must be `<module-id>.<lowercase-kebab-name>`",
+                        command.id
+                    ),
                 );
             }
             for (direction, type_name) in [
@@ -90,11 +151,21 @@ impl ModuleContract {
 
         let mut event_ids = HashSet::new();
         for (index, event) in self.events.iter().enumerate() {
-            if !event_ids.insert(event.id.clone()) || !event.id.starts_with(&names.event_prefix) {
+            if !event_ids.insert(event.id.clone()) {
                 report.error(
                     "BELF-CONTRACT-EVENT",
                     format!("events[{index}].id"),
-                    format!("event `{}` must be unique and module-owned", event.id),
+                    format!("event `{}` must be unique", event.id),
+                );
+            }
+            if !is_owned_contract_id(&self.module_id, &event.id) {
+                report.error(
+                    "BELF-CONTRACT-ID",
+                    format!("events[{index}].id"),
+                    format!(
+                        "event `{}` must be `<module-id>.<lowercase-kebab-name>`",
+                        event.id
+                    ),
                 );
             }
             if event.idempotency != "required" {
@@ -133,6 +204,67 @@ impl ModuleContract {
 
         report
     }
+}
+
+fn is_field_name(value: &str) -> bool {
+    value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && value
+            .bytes()
+            .all(|character| character.is_ascii_alphanumeric())
+}
+
+fn is_reserved_generated_type(value: &str) -> bool {
+    matches!(
+        value,
+        "Commands"
+            | "Events"
+            | "ModuleContract"
+            | "ModuleID"
+            | "String"
+            | "Vec"
+            | "Option"
+            | "DateTimeOffset"
+            | "IReadOnlyList"
+    )
+}
+
+fn is_owned_contract_id(module_id: &ModuleId, value: &str) -> bool {
+    value
+        .strip_prefix(&format!("{}.", module_id.as_str()))
+        .is_some_and(|local| ModuleId::parse(local).is_ok())
+}
+
+fn go_field_identifier(value: &str) -> String {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    for character in value.chars() {
+        if character.is_ascii_uppercase() && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+            current.push(character.to_ascii_lowercase());
+        } else {
+            current.push(character);
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    let mut identifier = words
+        .into_iter()
+        .map(|word| {
+            let mut characters = word.chars();
+            characters.next().map_or_else(String::new, |first| {
+                first.to_ascii_uppercase().to_string() + characters.as_str()
+            })
+        })
+        .collect::<String>();
+    if identifier.ends_with("Ids") {
+        identifier.truncate(identifier.len() - 3);
+        identifier.push_str("IDs");
+    } else if identifier.ends_with("Id") {
+        identifier.truncate(identifier.len() - 2);
+        identifier.push_str("ID");
+    }
+    identifier
 }
 
 fn validate_type_name(type_name: &str, report: &mut ValidationReport) {
@@ -316,4 +448,6 @@ pub enum ContractLoadError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("contract `{path}` does not conform to Contract v1: {violations}")]
+    Schema { path: PathBuf, violations: String },
 }

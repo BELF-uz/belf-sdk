@@ -7,7 +7,10 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{ModuleContract, ModuleId, ModuleManifest};
+use crate::path_safety::create_directory_all_without_symlinks;
+use crate::{
+    ModuleContract, ModuleId, ModuleManifest, ValidationLevel, ValidationReport, validate_module,
+};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +28,7 @@ pub struct RegistryModule {
     pub directory: String,
     pub manifest: String,
     pub contract: String,
+    pub compatibility: RegistryCompatibility,
     pub runtime: RegistryRuntime,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_requirements: Option<RegistryClientRequirements>,
@@ -44,6 +48,13 @@ pub struct RegistryClientRequirements {
     pub required: bool,
     pub version: String,
     pub capabilities: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryCompatibility {
+    pub core: String,
+    pub protocol: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -147,40 +158,94 @@ fn discover_modules(
         if !manifest_path.is_file() {
             continue;
         }
-        let manifest =
-            ModuleManifest::load(&manifest_path).map_err(|source| RegistryError::Manifest {
+        let manifest = ModuleManifest::load_without_schema(&manifest_path).map_err(|source| {
+            RegistryError::Manifest {
                 path: manifest_path.clone(),
                 source,
-            })?;
-        let report = manifest.validate();
+            }
+        })?;
+        let mut report = manifest.validate();
+        for (index, route) in manifest.routes.iter().enumerate() {
+            if route.authorization != ["organization", "module", "permission", "contract"] {
+                report.error(
+                    "BELF-AUTHORIZATION-ORDER",
+                    format!("routes[{index}].authorization"),
+                    "authorization must run in this order: organization, module, permission, contract",
+                );
+            }
+        }
         if !report.is_valid() {
             return Err(RegistryError::InvalidManifest {
                 path: manifest_path,
-                diagnostics: report
-                    .diagnostics
-                    .into_iter()
-                    .map(|diagnostic| diagnostic.code)
-                    .collect(),
+                diagnostics: diagnostic_messages(report),
             });
         }
+        ModuleManifest::load(&manifest_path).map_err(|source| RegistryError::Manifest {
+            path: manifest_path.clone(),
+            source,
+        })?;
         let contract_path = entry.path().join("contracts/module.contract.json");
-        let contract =
-            ModuleContract::load(&contract_path).map_err(|source| RegistryError::Contract {
+        let contract = ModuleContract::load_without_schema(&contract_path).map_err(|source| {
+            RegistryError::Contract {
                 path: contract_path.clone(),
                 source,
-            })?;
-        let report = contract.validate();
-        if !report.is_valid()
-            || contract.module_id != manifest.id
-            || contract.version != manifest.version
-        {
+            }
+        })?;
+        let mut report = contract.validate();
+        if contract.module_id != manifest.id || contract.version != manifest.version {
+            report.error(
+                "BELF-CONTRACT-MANIFEST-MISMATCH",
+                "contracts/module.contract.json",
+                format!(
+                    "contract {}@{} does not match manifest {}@{}",
+                    contract.module_id, contract.version, manifest.id, manifest.version
+                ),
+            );
+        }
+        for (index, route) in manifest.routes.iter().enumerate() {
+            if !contract
+                .commands
+                .iter()
+                .any(|command| command.id == route.id)
+            {
+                report.error(
+                    "BELF-CONTRACT-REFERENCE",
+                    format!("routes[{index}].id"),
+                    format!("route `{}` has no canonical command", route.id),
+                );
+            }
+        }
+        for (index, published) in manifest.events.publishes.iter().enumerate() {
+            if !contract
+                .events
+                .iter()
+                .any(|event| event.id == published.id && event.payload == published.contract)
+            {
+                report.error(
+                    "BELF-EVENT-CONTRACT-MISSING",
+                    format!("events.publishes[{index}].contract"),
+                    format!(
+                        "event `{}` does not declare payload `{}` in the canonical contract",
+                        published.id, published.contract
+                    ),
+                );
+            }
+        }
+        if !report.is_valid() {
             return Err(RegistryError::InvalidContract {
                 path: contract_path,
-                diagnostics: report
-                    .diagnostics
-                    .into_iter()
-                    .map(|diagnostic| diagnostic.code)
-                    .collect(),
+                diagnostics: diagnostic_messages(report),
+            });
+        }
+        ModuleContract::load(&contract_path).map_err(|source| RegistryError::Contract {
+            path: contract_path.clone(),
+            source,
+        })?;
+        let architectural = validate_module(&entry.path(), ValidationLevel::Validate);
+        if !architectural.is_valid() {
+            return Err(RegistryError::InvalidManifest {
+                path: manifest_path,
+                diagnostics: diagnostic_messages(architectural),
             });
         }
         let id = manifest.id.to_string();
@@ -345,6 +410,10 @@ fn registry_module(discovered: &DiscoveredModule) -> RegistryModule {
         directory: discovered.directory.clone(),
         manifest: format!("{}/belf.module.yaml", discovered.directory),
         contract: format!("{}/contracts/module.contract.json", discovered.directory),
+        compatibility: RegistryCompatibility {
+            core: manifest.compatibility.core.clone(),
+            protocol: manifest.compatibility.protocol,
+        },
         runtime: RegistryRuntime {
             kind: manifest.runtime.kind.clone(),
             language: manifest.runtime.language.clone(),
@@ -382,6 +451,19 @@ fn registry_module(discovered: &DiscoveredModule) -> RegistryModule {
     }
 }
 
+fn diagnostic_messages(report: ValidationReport) -> Vec<String> {
+    report
+        .diagnostics
+        .into_iter()
+        .map(|diagnostic| {
+            format!(
+                "{} {}: {}",
+                diagnostic.code, diagnostic.path, diagnostic.message
+            )
+        })
+        .collect()
+}
+
 fn sorted_strings(values: impl Iterator<Item = String>) -> Vec<String> {
     let mut values = values.collect::<Vec<_>>();
     values.sort();
@@ -395,11 +477,8 @@ fn write_registry(path: &Path, contents: &[u8]) -> Result<(), RegistryError> {
         return Err(RegistryError::UnsafeOutput(path.to_path_buf()));
     }
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|source| RegistryError::Io {
-            action: "create registry output directory",
-            path: parent.to_path_buf(),
-            source,
-        })?;
+        create_directory_all_without_symlinks(parent)
+            .map_err(|_| RegistryError::UnsafeOutput(parent.to_path_buf()))?;
     }
     if fs::read(path).is_ok_and(|existing| existing == contents) {
         return Ok(());

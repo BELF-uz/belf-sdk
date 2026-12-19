@@ -15,6 +15,7 @@ use crate::manifest::{
     FrontendMenuManifest, FrontendRouteManifest, JobManifest, PermissionManifest, RouteManifest,
     RpcManifest, SubscribedEventManifest,
 };
+use crate::path_safety::{ensure_existing_parent_directories, ensure_within};
 use crate::{DerivedNames, ModuleId, ModuleManifest};
 
 static TRANSACTION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -100,6 +101,13 @@ pub fn add_resource(
     let parsed_name = parse_resource_name(kind, name)?;
     let root = absolute_path(module_root)?;
     ensure_normal_module_root(&root)?;
+    for relative in [
+        Path::new("belf.module.yaml"),
+        Path::new("contracts/module.contract.json"),
+    ] {
+        ensure_within(&root, relative)
+            .map_err(|error| ResourceError::UnsafePlannedPath(error.path))?;
+    }
 
     let manifest_path = root.join("belf.module.yaml");
     let mut manifest = ModuleManifest::load(&manifest_path)?;
@@ -158,7 +166,7 @@ pub fn add_resource(
                     .map(str::to_owned)
                     .collect(),
             });
-            plan_route_contract(&mut plan, &root, &logical_id, resource_name)?;
+            plan_route_contract(&mut plan, &root, &module_id, &logical_id, resource_name)?;
             plan_route_files(&mut plan, &manifest, resource_name)?;
             manifest_changed = true;
         }
@@ -345,11 +353,12 @@ fn has_permission(manifest: &ModuleManifest, id: &str) -> bool {
 fn plan_route_contract(
     plan: &mut FilePlan,
     module_root: &Path,
+    module_id: &ModuleId,
     logical_id: &str,
     name: &str,
 ) -> Result<(), ResourceError> {
     let mut contract = ModuleContract::load(&module_root.join("contracts/module.contract.json"))?;
-    let base_name = pascal(name);
+    let base_name = format!("{}{}", pascal(module_id.as_str()), pascal(name));
     let input_name = format!("{base_name}Input");
     let result_name = format!("{base_name}Result");
     if contract
@@ -426,14 +435,14 @@ fn plan_route_files(
             plan.create(
                 format!("services/{module_id}-{name}-service.ts").into(),
                 format!(
-                    "export interface {type_name}Input {{\n  organizationId: string;\n  actorId: string;\n}}\n\nexport async function execute{type_name}(input: {type_name}Input) {{\n  return {{ moduleId: \"{module_id}\", organizationId: input.organizationId }};\n}}\n"
+                    "import type {{ {type_name}Input, {type_name}Result }} from \"../contracts/generated/contracts.js\";\n\nexport async function execute{type_name}(input: {type_name}Input): Promise<{type_name}Result> {{\n  void input;\n  return {{ entityIds: [] }};\n}}\n"
                 )
                 .into_bytes(),
             )?;
             plan.create(
                 format!("adapters/http/{module_id}-{name}-route.ts").into(),
                 format!(
-                    "import {{ execute{type_name} }} from \"../../services/{module_id}-{name}-service.js\";\n\nexport function create{type_name}Route(guards: any) {{\n  return async function {name_camel}Route(request: unknown) {{\n    const context = await guards.organization(request);\n    await guards.moduleEnabled(context.organizationId, \"{module_id}\");\n    await guards.permission(context.organizationId, context.actorId, \"{module_id}.{name}\");\n    const input = guards.contract(request, \"{type_name}Input\");\n    return execute{type_name}({{ ...input, ...context }});\n  }};\n}}\n",
+                    "import type {{ {type_name}Input, {type_name}Result }} from \"../../contracts/generated/contracts.js\";\nimport {{ execute{type_name} }} from \"../../services/{module_id}-{name}-service.js\";\n\nexport interface {type_name}RouteContext {{\n  organizationId: string;\n  actorId: string;\n}}\n\nexport interface {type_name}RouteGuards {{\n  organization(request: unknown): Promise<{type_name}RouteContext>;\n  moduleEnabled(organizationId: string, moduleId: string): Promise<void>;\n  permission(organizationId: string, actorId: string, permission: string): Promise<void>;\n  contract(request: unknown, contractName: string): {type_name}Input;\n}}\n\nexport function create{type_name}Route(guards: {type_name}RouteGuards) {{\n  return async function {name_camel}Route(request: unknown): Promise<{type_name}Result> {{\n    const context = await guards.organization(request);\n    await guards.moduleEnabled(context.organizationId, \"{module_id}\");\n    await guards.permission(context.organizationId, context.actorId, \"{module_id}.{name}\");\n    const validated = guards.contract(request, \"{type_name}Input\");\n    const input: {type_name}Input = {{\n      ...validated,\n      organizationId: context.organizationId,\n    }};\n    return execute{type_name}(input);\n  }};\n}}\n",
                     name_camel = camel(name)
                 )
                 .into_bytes(),
@@ -443,7 +452,7 @@ fn plan_route_files(
             plan.create(
                 format!("services/{module_id}-{name}-service.cs").into(),
                 format!(
-                    "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed class {type_name}Service\n{{\n    public object Execute(string organizationId, string actorId) => new {{ ModuleId = \"{module_id}\", OrganizationId = organizationId }};\n}}\n",
+                    "using Belf.Modules.{module_pascal}.Contracts;\n\nnamespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed class {type_name}Service\n{{\n    public Task<{type_name}Result> ExecuteAsync({type_name}Input input, CancellationToken cancellationToken = default)\n    {{\n        cancellationToken.ThrowIfCancellationRequested();\n        return Task.FromResult(new {type_name}Result(Array.Empty<string>()));\n    }}\n}}\n",
                     module_pascal = pascal(module_id)
                 )
                 .into_bytes(),
@@ -451,7 +460,7 @@ fn plan_route_files(
             plan.create(
                 format!("adapters/http/{module_id}-{name}-route.cs").into(),
                 format!(
-                    "using Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Http;\n\npublic sealed record {type_name}RouteContext(string OrganizationId, string ActorId);\n\npublic interface I{type_name}RouteGuards\n{{\n    Task<{type_name}RouteContext> OrganizationAsync(object request, CancellationToken cancellationToken);\n    Task ModuleEnabledAsync(string organizationId, string moduleId, CancellationToken cancellationToken);\n    Task PermissionAsync(string organizationId, string actorId, string permission, CancellationToken cancellationToken);\n    Task ContractAsync(object request, string contractName, CancellationToken cancellationToken);\n}}\n\npublic sealed class {type_name}Route({type_name}Service service, I{type_name}RouteGuards guards)\n{{\n    public async Task<object> InvokeAsync(object request, CancellationToken cancellationToken = default)\n    {{\n        var context = await guards.OrganizationAsync(request, cancellationToken);\n        await guards.ModuleEnabledAsync(context.OrganizationId, \"{module_id}\", cancellationToken);\n        await guards.PermissionAsync(context.OrganizationId, context.ActorId, \"{module_id}.{name}\", cancellationToken);\n        await guards.ContractAsync(request, \"{type_name}Input\", cancellationToken);\n        return service.Execute(context.OrganizationId, context.ActorId);\n    }}\n}}\n",
+                    "using Belf.Modules.{module_pascal}.Contracts;\nusing Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Http;\n\npublic sealed record {type_name}RouteContext(string OrganizationId, string ActorId);\n\npublic interface I{type_name}RouteGuards\n{{\n    Task<{type_name}RouteContext> OrganizationAsync(object request, CancellationToken cancellationToken);\n    Task ModuleEnabledAsync(string organizationId, string moduleId, CancellationToken cancellationToken);\n    Task PermissionAsync(string organizationId, string actorId, string permission, CancellationToken cancellationToken);\n    Task<{type_name}Input> ContractAsync(object request, string contractName, CancellationToken cancellationToken);\n}}\n\npublic sealed class {type_name}Route({type_name}Service service, I{type_name}RouteGuards guards)\n{{\n    public async Task<{type_name}Result> InvokeAsync(object request, CancellationToken cancellationToken = default)\n    {{\n        var context = await guards.OrganizationAsync(request, cancellationToken);\n        await guards.ModuleEnabledAsync(context.OrganizationId, \"{module_id}\", cancellationToken);\n        await guards.PermissionAsync(context.OrganizationId, context.ActorId, \"{module_id}.{name}\", cancellationToken);\n        var validated = await guards.ContractAsync(request, \"{type_name}Input\", cancellationToken);\n        var input = validated with {{ OrganizationId = context.OrganizationId }};\n        return await service.ExecuteAsync(input, cancellationToken);\n    }}\n}}\n",
                     module_pascal = pascal(module_id)
                 )
                 .into_bytes(),
@@ -637,7 +646,7 @@ fn plan_migration(
         )?;
         plan.create(
             PathBuf::from(format!("db/tests/{table}_policy.sql")),
-            policy_test_sql(&table).into_bytes(),
+            policy_test_sql(&table, &read_permission).into_bytes(),
         )?;
     } else {
         plan.create(
@@ -668,7 +677,7 @@ fn plan_rpc(
     )?;
     plan.create(
         PathBuf::from(format!("db/tests/{function}_denial.sql")),
-        rpc_test_sql(function).into_bytes(),
+        rpc_test_sql(function, &rpc.permission).into_bytes(),
     )?;
     Ok(())
 }
@@ -684,7 +693,42 @@ fn plan_page(plan: &mut FilePlan, module_id: &ModuleId, name: &str) -> Result<()
         )
         .into_bytes(),
     )?;
+    let page_path = format!("./pages/{module_id}-{name}.jsx");
+    append_frontend_projection(
+        plan,
+        Path::new("frontend/index.jsx"),
+        &format!("\nexport {{ {component} }} from \"{page_path}\";\n"),
+    )?;
+    append_frontend_projection(
+        plan,
+        Path::new("frontend/routes.jsx"),
+        &format!(
+            "\nroutes.push({{\n  id: \"{module_id}.{name}\",\n  path: \"/{module_id}/{name}\",\n  component: lazy(() =>\n    import(\"{page_path}\").then((module) => ({{ default: module.{component} }})),\n  ),\n}});\n"
+        ),
+    )?;
+    append_frontend_projection(
+        plan,
+        Path::new("frontend/menu.js"),
+        &format!(
+            "\nmenuItems.push({{\n  id: \"{module_id}.{name}\",\n  route: \"/{module_id}/{name}\",\n  label: \"modules.{module_id}.pages.{name}\",\n}});\n"
+        ),
+    )?;
     Ok(())
+}
+
+fn append_frontend_projection(
+    plan: &mut FilePlan,
+    relative: &Path,
+    addition: &str,
+) -> Result<(), ResourceError> {
+    let target = plan.root.join(relative);
+    let mut contents = fs::read_to_string(&target).map_err(|source| ResourceError::Io {
+        action: "read frontend projection",
+        path: target,
+        source,
+    })?;
+    contents.push_str(addition);
+    plan.update(relative.to_path_buf(), contents.into_bytes())
 }
 
 fn plan_translation(
@@ -714,19 +758,19 @@ fn plan_translation(
 
 fn migration_sql(table: &str) -> String {
     format!(
-        "-- Forward-only, module-owned migration.\nbegin;\n\ncreate table public.{table} (\n  id uuid primary key,\n  organization_id uuid not null references core.organizations(id),\n  created_at timestamptz not null default now()\n);\n\nalter table public.{table} enable row level security;\nrevoke all on table public.{table} from anon, authenticated;\ngrant select, insert, update, delete on table public.{table} to authenticated;\n\ncommit;\n"
+        "-- Forward-only, module-owned migration.\nbegin;\n\ncreate table public.{table} (\n  id uuid primary key,\n  organization_id uuid not null references core.organizations(id),\n  created_at timestamptz not null default now()\n);\n\nalter table public.{table} enable row level security;\nrevoke all on table public.{table} from anon, authenticated;\ngrant select on table public.{table} to authenticated;\n\ncommit;\n"
     )
 }
 
 fn policy_sql(table: &str, module_id: &str, permission: &str) -> String {
     format!(
-        "create policy \"{table}_select\" on public.{table}\nfor select to authenticated\nusing ((select core.module_access_allowed(organization_id, '{module_id}', '{permission}')));\n\ncreate policy \"{table}_insert\" on public.{table}\nfor insert to authenticated\nwith check ((select core.module_access_allowed(organization_id, '{module_id}', '{permission}')));\n\ncreate policy \"{table}_update\" on public.{table}\nfor update to authenticated\nusing ((select core.module_access_allowed(organization_id, '{module_id}', '{permission}')))\nwith check ((select core.module_access_allowed(organization_id, '{module_id}', '{permission}')));\n\ncreate policy \"{table}_delete\" on public.{table}\nfor delete to authenticated\nusing ((select core.module_access_allowed(organization_id, '{module_id}', '{permission}')));\n"
+        "create policy \"{table}_select\" on public.{table}\nfor select to authenticated\nusing ((select core.module_access_allowed(organization_id, '{module_id}', '{permission}')));\n"
     )
 }
 
-fn policy_test_sql(table: &str) -> String {
+fn policy_test_sql(table: &str, permission: &str) -> String {
     format!(
-        "begin;\nselect plan(3);\n\nselect throws_ok($$ select * from public.{table} $$, '42501', 'wrong organization is denied');\nselect throws_ok($$ select * from public.{table} $$, '42501', 'missing permission is denied');\nselect throws_ok($$ select * from public.{table} $$, '42501', 'module disabled is denied');\n\nselect * from finish();\nrollback;\n"
+        "begin;\nselect plan(4);\n\n-- wrong organization context\nselect set_config('belf.test.organization_id', '00000000-0000-0000-0000-000000000099', true);\nselect set_config('belf.test.permissions', '{permission}', true);\nselect set_config('belf.test.module_enabled', 'true', true);\nselect throws_ok($$ select * from public.{table} $$, '42501', 'wrong organization is denied');\n\n-- missing permission context\nselect set_config('belf.test.organization_id', '00000000-0000-0000-0000-000000000001', true);\nselect set_config('belf.test.permissions', '', true);\nselect set_config('belf.test.module_enabled', 'true', true);\nselect throws_ok($$ select * from public.{table} $$, '42501', 'missing permission is denied');\n\n-- disabled module context\nselect set_config('belf.test.organization_id', '00000000-0000-0000-0000-000000000001', true);\nselect set_config('belf.test.permissions', '{permission}', true);\nselect set_config('belf.test.module_enabled', 'false', true);\nselect throws_ok($$ select * from public.{table} $$, '42501', 'module disabled is denied');\n\n-- authenticated readers never receive write grants by default\nselect throws_ok($$ insert into public.{table} (id, organization_id) values ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001') $$, '42501', 'write access is denied');\n\nselect * from finish();\nrollback;\n"
     )
 }
 
@@ -736,9 +780,9 @@ fn rpc_sql(function: &str, module_id: &str, permission: &str) -> String {
     )
 }
 
-fn rpc_test_sql(function: &str) -> String {
+fn rpc_test_sql(function: &str, permission: &str) -> String {
     format!(
-        "begin;\nselect plan(3);\n\nselect throws_ok($$ select public.{function}('00000000-0000-0000-0000-000000000001') $$, '42501', 'wrong organization is denied');\nselect throws_ok($$ select public.{function}('00000000-0000-0000-0000-000000000001') $$, '42501', 'missing permission is denied');\nselect throws_ok($$ select public.{function}('00000000-0000-0000-0000-000000000001') $$, '42501', 'module disabled is denied');\n\nselect * from finish();\nrollback;\n"
+        "begin;\nselect plan(3);\n\n-- wrong organization context\nselect set_config('belf.test.organization_id', '00000000-0000-0000-0000-000000000099', true);\nselect set_config('belf.test.permissions', '{permission}', true);\nselect set_config('belf.test.module_enabled', 'true', true);\nselect throws_ok($$ select public.{function}('00000000-0000-0000-0000-000000000001') $$, '42501', 'wrong organization is denied');\n\n-- missing permission context\nselect set_config('belf.test.organization_id', '00000000-0000-0000-0000-000000000001', true);\nselect set_config('belf.test.permissions', '', true);\nselect set_config('belf.test.module_enabled', 'true', true);\nselect throws_ok($$ select public.{function}('00000000-0000-0000-0000-000000000001') $$, '42501', 'missing permission is denied');\n\n-- disabled module context\nselect set_config('belf.test.organization_id', '00000000-0000-0000-0000-000000000001', true);\nselect set_config('belf.test.permissions', '{permission}', true);\nselect set_config('belf.test.module_enabled', 'false', true);\nselect throws_ok($$ select public.{function}('00000000-0000-0000-0000-000000000001') $$, '42501', 'module disabled is denied');\n\nselect * from finish();\nrollback;\n"
     )
 }
 
@@ -949,14 +993,13 @@ impl FilePlan {
         );
         let mut prepared = Vec::new();
 
+        for relative in self.files.keys() {
+            ensure_existing_parent_directories(&self.root, relative)
+                .map_err(|error| ResourceError::UnsafePlannedPath(error.path))?;
+        }
+
         for (relative, planned) in &self.files {
             let target = self.root.join(relative);
-            let parent = target.parent().expect("planned file has a parent");
-            fs::create_dir_all(parent).map_err(|source| ResourceError::Io {
-                action: "create resource directory",
-                path: parent.to_path_buf(),
-                source,
-            })?;
             let temporary = sibling_path(&target, &format!("belf-tmp-{token}"))?;
             let mut file = OpenOptions::new()
                 .write(true)

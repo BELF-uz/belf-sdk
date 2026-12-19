@@ -7,21 +7,21 @@ use serde::{Deserialize, Serialize};
 pub const MODULE_ID: &str = "calendar";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct EventCreatedPayload {
-    #[serde(rename = "entityId")]
-    pub entity_id: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ListEventsInput {
+pub struct CalendarListEventsInput {
     #[serde(rename = "organizationId")]
     pub organization_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ListEventsResult {
+pub struct CalendarListEventsResult {
     #[serde(rename = "entityIds")]
     pub entity_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EventCreatedPayload {
+    #[serde(rename = "entityId")]
+    pub entity_id: String,
 }
 
 pub mod commands {

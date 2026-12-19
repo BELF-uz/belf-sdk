@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use belf_sdk::manifest::{ClientRequirementsManifest, DependencyManifest};
-use belf_sdk::{ModuleManifest, Preset, ScaffoldOptions, build_registry, scaffold_module};
+use belf_sdk::{
+    ModuleContract, ModuleManifest, Preset, ResourceKind, ScaffoldOptions, add_resource,
+    build_registry, scaffold_module,
+};
 
 static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
@@ -184,6 +187,74 @@ fn registry_projects_sorted_installed_client_requirements() {
             "employee-monitoring.system-events"
         ]
     );
+}
+
+#[test]
+fn registry_rejects_architecturally_unsafe_modules_without_replacing_output() {
+    let temp = TestDirectory::new("architectural-validation");
+    let module = temp.scaffold("calendar");
+    add_resource(&module, ResourceKind::Route, "list-events").unwrap();
+    add_resource(&module, ResourceKind::Handler, "event-archived").unwrap();
+    let path = module.join("belf.module.yaml");
+    let mut manifest = ModuleManifest::load(&path).unwrap();
+    manifest.routes[0].authorization.swap(0, 2);
+    manifest.events.subscribes[0].idempotent = false;
+    fs::write(path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+    let output = temp.path().join("registry.json");
+    fs::write(&output, "preserve-existing-registry\n").unwrap();
+
+    let error = build_registry(&temp.path().join("modules"), &output).unwrap_err();
+    let message = error.to_string();
+
+    assert!(message.contains("BELF-AUTHORIZATION-ORDER"), "{message}");
+    assert!(
+        message.contains("BELF-EVENT-HANDLER-IDEMPOTENCY"),
+        "{message}"
+    );
+    assert_eq!(
+        fs::read_to_string(output).unwrap(),
+        "preserve-existing-registry\n"
+    );
+}
+
+#[test]
+fn contract_manifest_mismatches_have_actionable_registry_diagnostics() {
+    let temp = TestDirectory::new("contract-mismatch");
+    let module = temp.scaffold("calendar");
+    let path = module.join("contracts/module.contract.json");
+    let mut contract = ModuleContract::load(&path).unwrap();
+    contract.version = "0.2.0".to_owned();
+    fs::write(path, serde_json::to_string_pretty(&contract).unwrap()).unwrap();
+
+    let error = build_registry(
+        &temp.path().join("modules"),
+        &temp.path().join("registry.json"),
+    )
+    .unwrap_err();
+    let message = error.to_string();
+
+    assert!(
+        message.contains("BELF-CONTRACT-MANIFEST-MISMATCH"),
+        "{message}"
+    );
+    assert!(!message.contains("[]"), "{message}");
+}
+
+#[test]
+fn registry_projects_core_and_protocol_compatibility() {
+    let temp = TestDirectory::new("host-compatibility");
+    temp.scaffold("calendar");
+    let output = temp.path().join("registry.json");
+
+    build_registry(&temp.path().join("modules"), &output).unwrap();
+    let registry: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(output).unwrap()).unwrap();
+
+    assert_eq!(
+        registry["modules"][0]["compatibility"]["core"],
+        ">=1.0.0, <2.0.0"
+    );
+    assert_eq!(registry["modules"][0]["compatibility"]["protocol"], 1);
 }
 
 fn add_dependency(root: &Path, dependency: &str, version: &str) {

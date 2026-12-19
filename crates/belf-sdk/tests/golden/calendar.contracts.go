@@ -6,23 +6,23 @@ package calendarcontracts
 
 const ModuleID = "calendar"
 
-type EventCreatedPayload struct {
-	EntityID string `json:"entityId"`
-}
-
-type ListEventsInput struct {
+type CalendarListEventsInput struct {
 	OrganizationID string `json:"organizationId"`
 }
 
-type ListEventsResult struct {
+type CalendarListEventsResult struct {
 	EntityIDs []string `json:"entityIds"`
+}
+
+type EventCreatedPayload struct {
+	EntityID string `json:"entityId"`
 }
 
 var Commands = map[string]struct {
 	Input  string
 	Output string
 }{
-	"calendar.list-events": {Input: "ListEventsInput", Output: "ListEventsResult"},
+	"calendar.list-events": {Input: "CalendarListEventsInput", Output: "CalendarListEventsResult"},
 }
 
 var Events = map[string]string{

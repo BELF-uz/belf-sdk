@@ -238,3 +238,43 @@ fn installed_client_requirements_are_namespaced_and_versioned() {
 
     assert!(report.has_code("BELF-MANIFEST-CLIENT-REQUIREMENTS"));
 }
+
+#[test]
+fn absent_hooks_are_omitted_and_null_hooks_are_rejected_by_manifest_v1() {
+    let fixture = ManifestFixture::new(&full_manifest());
+    let manifest = ModuleManifest::load(fixture.path()).unwrap();
+    let serialized = serde_yaml::to_string(&manifest).unwrap();
+
+    assert!(!serialized.contains("onEnable: null"));
+    assert!(!serialized.contains("onDisable: null"));
+    assert!(!serialized.contains("exportPersonalData: null"));
+    assert!(!serialized.contains("deletePersonalData: null"));
+
+    let invalid = full_manifest().replace("hooks: {}", "hooks:\n  onEnable: null");
+    let fixture = ManifestFixture::new(&invalid);
+    let error = ModuleManifest::load(fixture.path()).unwrap_err();
+    assert!(error.to_string().contains("hooks.onEnable"), "{error}");
+}
+
+#[test]
+fn manifest_rejects_escaping_paths_storage_and_non_sql_identifiers() {
+    let yaml = full_manifest()
+        .replace(
+            "  subscribes: []",
+            "  subscribes:\n    - id: calendar.event-archived\n      handler: ../outside-handler\n      idempotent: true",
+        )
+        .replace(
+            "  storage: [modules/calendar/]",
+            "  storage: [modules/calendar/../other/]",
+        )
+        .replace("  tables: [calendar_events]", "  tables: [calendar_events;drop]")
+        .replace("hooks: {}", "hooks:\n  onEnable: ../outside-hook");
+    let fixture = ManifestFixture::new(&yaml);
+    let manifest = ModuleManifest::load(fixture.path()).unwrap();
+
+    let report = manifest.validate();
+
+    assert!(report.has_code("BELF-MANIFEST-PATH"));
+    assert!(report.has_code("BELF-MANIFEST-STORAGE-OWNERSHIP"));
+    assert!(report.has_code("BELF-MANIFEST-DATA-OWNERSHIP"));
+}

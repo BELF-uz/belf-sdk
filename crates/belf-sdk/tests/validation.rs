@@ -252,6 +252,92 @@ fn generated_binding_edits_are_detected_by_content_hash() {
 }
 
 #[test]
+fn generated_binding_inventory_cannot_hide_missing_bindings() {
+    let temp = TestDirectory::new("generated-inventory");
+    let root = temp.strict_module();
+    let metadata_path = root.join("contracts/generated/generation.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
+    metadata["files"] = serde_json::json!({});
+    fs::write(
+        &metadata_path,
+        serde_json::to_string_pretty(&metadata).unwrap(),
+    )
+    .unwrap();
+    for file in [
+        "contracts.ts",
+        "Contracts.cs",
+        "contracts.rs",
+        "contracts.go",
+    ] {
+        fs::remove_file(root.join("contracts/generated").join(file)).unwrap();
+    }
+
+    let report = validate_module(&root, ValidationLevel::Check);
+
+    assert!(report.has_code("BELF-GENERATED-MISSING"));
+}
+
+#[test]
+fn isolation_checks_cover_relative_and_generated_cross_language_imports() {
+    let temp = TestDirectory::new("cross-language-imports");
+    let root = temp.strict_module();
+    fs::write(
+        root.join("services/cross-module.ts"),
+        "import x from '../../../messaging/services/x.js';\nvoid x;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("services/cross-module.cs"),
+        "using Foreign = Belf.Modules.Messaging.Services;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("services/cross-module.rs"),
+        "use belf_messaging_services::MessageService;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("services/cross-module.go"),
+        "package calendar\nimport _ \"github.com/BELF-uz/belf-modules/messaging/services\"\n",
+    )
+    .unwrap();
+
+    let report = validate_module(&root, ValidationLevel::Check);
+
+    assert!(report.has_code("BELF-IMPORT-NON-CONTRACT"));
+    assert!(report.has_code("BELF-IMPORT-UNDECLARED-DEPENDENCY"));
+}
+
+#[test]
+fn sql_checks_cover_quoted_relations_core_only_foreign_keys_and_exact_migration_names() {
+    let temp = TestDirectory::new("sql-edge-cases");
+    let root = temp.strict_module();
+    fs::write(
+        root.join("db/functions/calendar_quoted_relations.sql"),
+        r#"select * from public.calendar_events e join "public"."messaging_threads" m on true;
+create table public.calendar_links (
+  event_id uuid references "public"."calendar_events"(id)
+);
+security invoker;
+revoke all on function public.calendar_quoted_relations() from public;
+"#,
+    )
+    .unwrap();
+    fs::rename(
+        root.join("db/migrations/0001_calendar_create_events.sql"),
+        root.join("db/migrations/0001_other_calendar_create_events.sql"),
+    )
+    .unwrap();
+
+    let report = validate_module(&root, ValidationLevel::Check);
+
+    assert!(report.has_code("BELF-SQL-CROSS-MODULE-JOIN"));
+    assert!(report.has_code("BELF-SQL-CROSS-MODULE-FOREIGN-KEY"));
+    assert!(report.has_code("BELF-MIGRATION-NAMESPACE"));
+}
+
+#[test]
 fn reverse_or_destructive_migrations_are_rejected() {
     let temp = TestDirectory::new("forward-only");
     let root = temp.strict_module();

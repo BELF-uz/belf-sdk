@@ -5,7 +5,7 @@ use crate::{DerivedNames, ValidationReport, checks::CheckContext};
 pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
     let names = DerivedNames::from(&context.manifest.id);
     let relation = Regex::new(
-        r"(?i)\b(?P<kind>join|references)\s+(?:(?P<schema>[a-z_][a-z0-9_]*)\.)?(?P<table>[a-z_][a-z0-9_]*)",
+        r#"(?i)\b(?P<kind>join|references)\s+(?:(?:"(?P<quoted_schema>[a-z_][a-z0-9_]*)"|(?P<schema>[a-z_][a-z0-9_]*))\s*\.\s*)?(?:"(?P<quoted_table>[a-z_][a-z0-9_]*)"|(?P<table>[a-z_][a-z0-9_]*))"#,
     )
     .expect("SQL relation regex is valid");
     let destructive = Regex::new(
@@ -24,14 +24,22 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
         };
         let path = file.display_path();
         for captures in relation.captures_iter(sql) {
-            let schema = captures.name("schema").map(|value| value.as_str());
-            let table = &captures["table"];
+            let schema = captures
+                .name("quoted_schema")
+                .or_else(|| captures.name("schema"))
+                .map(|value| value.as_str());
+            let table = captures
+                .name("quoted_table")
+                .or_else(|| captures.name("table"))
+                .expect("relation regex always captures a table")
+                .as_str();
             let is_core = schema == Some("core");
             let is_owned = table.starts_with(&names.sql_prefix);
-            if is_core || is_owned {
+            let is_join = captures["kind"].eq_ignore_ascii_case("join");
+            if is_core || (is_join && is_owned) {
                 continue;
             }
-            let code = if captures["kind"].eq_ignore_ascii_case("join") {
+            let code = if is_join {
                 "BELF-SQL-CROSS-MODULE-JOIN"
             } else {
                 "BELF-SQL-CROSS-MODULE-FOREIGN-KEY"
@@ -40,7 +48,7 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
                 code,
                 &path,
                 format!(
-                    "relation `{}` is not owned by this module or core",
+                    "relation `{}` violates module isolation; joins stay module-owned and foreign keys target only core",
                     qualified(schema, table)
                 ),
             );
@@ -59,11 +67,10 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
                 .file_name()
                 .and_then(|value| value.to_str())
                 .unwrap_or_default();
-            let expected_marker = format!("_{}", context.manifest.id.as_str().replace('-', "_"));
-            let has_sequence = file_name
-                .get(..4)
-                .is_some_and(|prefix| prefix.bytes().all(|byte| byte.is_ascii_digit()));
-            if !has_sequence || !file_name.contains(&expected_marker) {
+            let module = regex::escape(&context.manifest.id.as_str().replace('-', "_"));
+            let valid_name = Regex::new(&format!(r"^\d{{4}}_{module}_[a-z0-9_]+\.sql$"))
+                .expect("escaped module ID produces a valid migration regex");
+            if !valid_name.is_match(file_name) {
                 report.error(
                     "BELF-MIGRATION-NAMESPACE",
                     &path,

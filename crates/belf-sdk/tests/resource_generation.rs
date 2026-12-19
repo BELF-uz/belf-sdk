@@ -177,6 +177,120 @@ fn generated_route_service_is_framework_independent() {
 }
 
 #[test]
+fn generated_routes_use_the_canonical_command_types_and_result_shape() {
+    let temp = TestDirectory::new("route-contract-roundtrip");
+    let root = temp.scaffold("calendar", Preset::Fullstack);
+
+    add_resource(&root, ResourceKind::Route, "list-events").unwrap();
+
+    let contract = ModuleContract::load(&root.join("contracts/module.contract.json")).unwrap();
+    let command = contract
+        .commands
+        .iter()
+        .find(|command| command.id == "calendar.list-events")
+        .unwrap();
+    assert_eq!(command.input, "CalendarListEventsInput");
+    assert_eq!(command.output, "CalendarListEventsResult");
+    let service =
+        fs::read_to_string(root.join("services/calendar-list-events-service.ts")).unwrap();
+    let adapter =
+        fs::read_to_string(root.join("adapters/http/calendar-list-events-route.ts")).unwrap();
+    assert!(service.contains("CalendarListEventsInput"));
+    assert!(service.contains("CalendarListEventsResult"));
+    assert!(service.contains("entityIds"));
+    assert!(!service.contains("moduleId"));
+    assert!(adapter.contains("CalendarListEventsInput"));
+    assert!(adapter.contains("organizationId: context.organizationId"));
+}
+
+#[test]
+fn generated_table_access_is_read_only_until_write_permissions_are_declared() {
+    let temp = TestDirectory::new("read-only-policy");
+    let root = temp.scaffold("calendar", Preset::Fullstack);
+
+    add_resource(&root, ResourceKind::Migration, "create-events").unwrap();
+
+    let migration =
+        fs::read_to_string(root.join("db/migrations/0001_calendar_create_events.sql")).unwrap();
+    let policy = fs::read_to_string(root.join("db/policies/calendar_events.sql")).unwrap();
+    let denial = fs::read_to_string(root.join("db/tests/calendar_events_policy.sql")).unwrap();
+    assert!(migration.contains("grant select on table"));
+    assert!(!migration.contains("grant select, insert"));
+    assert!(policy.contains("for select"));
+    assert!(!policy.contains("for insert"));
+    assert!(!policy.contains("for update"));
+    assert!(!policy.contains("for delete"));
+    assert!(denial.contains("write access is denied"));
+    assert!(denial.contains("wrong organization context"));
+    assert!(denial.contains("missing permission context"));
+    assert!(denial.contains("disabled module context"));
+}
+
+#[test]
+fn generated_denial_fixtures_reset_all_context_for_each_distinct_scenario() {
+    let temp = TestDirectory::new("distinct-denials");
+    let root = temp.scaffold("calendar", Preset::Fullstack);
+    add_resource(&root, ResourceKind::Migration, "create-events").unwrap();
+    add_resource(&root, ResourceKind::Rpc, "get-events").unwrap();
+
+    for relative in [
+        "db/tests/calendar_events_policy.sql",
+        "db/tests/calendar_get_events_denial.sql",
+    ] {
+        let denial = fs::read_to_string(root.join(relative)).unwrap();
+        assert_eq!(denial.matches("belf.test.organization_id").count(), 3);
+        assert_eq!(denial.matches("belf.test.permissions").count(), 3);
+        assert_eq!(denial.matches("belf.test.module_enabled").count(), 3);
+        assert_eq!(denial.matches("module_enabled', 'true'").count(), 2);
+        assert_eq!(denial.matches("module_enabled', 'false'").count(), 1);
+    }
+}
+
+#[test]
+fn generated_frontend_pages_are_exported_and_resolvable() {
+    let temp = TestDirectory::new("page-projection");
+    let root = temp.scaffold("calendar", Preset::Fullstack);
+
+    add_resource(&root, ResourceKind::Page, "overview").unwrap();
+
+    let entrypoint = fs::read_to_string(root.join("frontend/index.jsx")).unwrap();
+    let routes = fs::read_to_string(root.join("frontend/routes.jsx")).unwrap();
+    let menu = fs::read_to_string(root.join("frontend/menu.js")).unwrap();
+    assert!(entrypoint.contains("CalendarOverviewPage"));
+    assert!(entrypoint.contains("./pages/calendar-overview.jsx"));
+    assert!(routes.contains("calendar.overview"));
+    assert!(routes.contains("CalendarOverviewPage"));
+    assert!(menu.contains("calendar.overview"));
+    assert!(menu.contains("modules.calendar.pages.overview"));
+}
+
+#[test]
+#[cfg(unix)]
+fn resource_generation_rejects_symlinked_parent_directories_atomically() {
+    let temp = TestDirectory::new("symlink-parent");
+    let root = temp.scaffold("calendar", Preset::Fullstack);
+    let manifest_before = fs::read(root.join("belf.module.yaml")).unwrap();
+    let contract_before = fs::read(root.join("contracts/module.contract.json")).unwrap();
+    let external = temp.0.join("external-services");
+    fs::rename(root.join("services"), &external).unwrap();
+    std::os::unix::fs::symlink(&external, root.join("services")).unwrap();
+    let external_before = snapshot(&external);
+
+    let error = add_resource(&root, ResourceKind::Route, "list-events").unwrap_err();
+
+    assert!(error.to_string().contains("unsafe"));
+    assert_eq!(
+        fs::read(root.join("belf.module.yaml")).unwrap(),
+        manifest_before
+    );
+    assert_eq!(
+        fs::read(root.join("contracts/module.contract.json")).unwrap(),
+        contract_before
+    );
+    assert_eq!(snapshot(&external), external_before);
+}
+
+#[test]
 fn duplicate_resource_is_refused_without_changing_the_manifest() {
     let temp = TestDirectory::new("duplicate");
     let root = temp.scaffold("calendar", Preset::Fullstack);

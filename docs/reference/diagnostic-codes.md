@@ -21,6 +21,7 @@ gate.
 | Code | Meaning |
 | --- | --- |
 | `BELF-MANIFEST-LOAD` | `belf.module.yaml` cannot be read or parsed. |
+| `BELF-MANIFEST-SCHEMA` | Raw manifest data does not conform to the bundled JSON Schema. |
 | `BELF-MANIFEST-SCHEMA-VERSION` | `schemaVersion` is not `1`. |
 | `BELF-MANIFEST-DISPLAY-NAME` | English or Russian display name is empty. |
 | `BELF-MANIFEST-VERSION` | Module version is not semantic. |
@@ -44,6 +45,7 @@ gate.
 | `BELF-MANIFEST-MIGRATIONS` | Migration mode is not `forward-only`. |
 | `BELF-MANIFEST-DATA-OWNERSHIP` | Table is outside the module SQL namespace. |
 | `BELF-MANIFEST-STORAGE-OWNERSHIP` | Storage path is outside `modules/<id>/`. |
+| `BELF-MANIFEST-PATH` | Runtime, handler, hook, or frontend path is unsafe or escapes the module. |
 | `BELF-MANIFEST-FRONTEND` | Frontend entrypoint/locales are invalid. |
 
 ### Canonical contract
@@ -51,10 +53,14 @@ gate.
 | Code | Meaning |
 | --- | --- |
 | `BELF-CONTRACT-LOAD` | Canonical contract cannot be read or parsed. |
+| `BELF-CONTRACT-SCHEMA` | Raw contract data does not conform to the bundled JSON Schema. |
 | `BELF-CONTRACT-MANIFEST-MISMATCH` | Contract ID/version differs from the manifest. |
 | `BELF-CONTRACT-SCHEMA-VERSION` | Contract schema version is not `1`. |
 | `BELF-CONTRACT-VERSION` | Contract version is not semantic. |
 | `BELF-CONTRACT-TYPE-NAME` | Named type is not ASCII PascalCase. |
+| `BELF-CONTRACT-FIELD-NAME` | A field name is not portable lower camel case. |
+| `BELF-CONTRACT-ID` | A command or event ID does not exactly match the module namespace and kebab-case rule. |
+| `BELF-CONTRACT-IDENTIFIER-COLLISION` | Distinct source names collapse to the same generated language identifier. |
 | `BELF-CONTRACT-TYPE-UNSUPPORTED` | Field or array item uses an unsupported type. |
 | `BELF-CONTRACT-TYPE-OPTIONS` | `items`/`reference` appears on an incompatible type. |
 | `BELF-CONTRACT-REFERENCE` | Named input, output, payload, or reference type is missing. |
@@ -75,6 +81,7 @@ gate.
 | `BELF-PROTOCOL-IDEMPOTENCY` | Required idempotency key is absent or unsafe. |
 | `BELF-PROTOCOL-NAME` | Message name is outside the module namespace. |
 | `BELF-PROTOCOL-EVENT-ID-ONLY` | Runtime event payload is not ID-only. |
+| `BELF-PROTOCOL-CONTRACT` | Message name or payload does not match its canonical command/result/event contract. |
 
 ### Imports, SQL, and authorization
 

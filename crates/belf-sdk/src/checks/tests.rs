@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::generate::{canonical_source_hash, sha256_hex};
+use crate::generate::{expected_bindings, sha256_hex};
 use crate::{ValidationReport, checks::CheckContext};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GenerationMetadata {
+    schema_version: u32,
+    generator_version: String,
+    module_id: String,
     source_hash: String,
     files: BTreeMap<String, String>,
 }
@@ -124,33 +127,54 @@ fn check_generated_files(context: &CheckContext<'_>, report: &mut ValidationRepo
             return;
         }
     };
-    match canonical_source_hash(context.manifest, context.contract) {
-        Ok(hash) if hash == metadata.source_hash => {}
-        Ok(_) => report.error(
+    let (source_hash, expected) = match expected_bindings(context.manifest, context.contract) {
+        Ok(expected) => expected,
+        Err(error) => {
+            report.error(
+                "BELF-GENERATED-HASH",
+                metadata_path,
+                format!("cannot hash canonical sources: {error}"),
+            );
+            return;
+        }
+    };
+    if metadata.schema_version != 1
+        || metadata.generator_version != env!("CARGO_PKG_VERSION")
+        || metadata.module_id != context.manifest.id.as_str()
+        || metadata.source_hash != source_hash
+    {
+        report.error(
             "BELF-GENERATED-HASH",
             metadata_path,
-            "generated bindings are stale relative to manifest or contract sources",
-        ),
-        Err(error) => report.error(
-            "BELF-GENERATED-HASH",
+            "generation metadata identity or source hash is stale",
+        );
+    }
+    let expected_names = expected.keys().cloned().collect::<Vec<_>>();
+    let actual_names = metadata.files.keys().cloned().collect::<Vec<_>>();
+    if actual_names != expected_names {
+        report.error(
+            "BELF-GENERATED-MISSING",
             metadata_path,
-            format!("cannot hash canonical sources: {error}"),
-        ),
+            format!(
+                "generated inventory must contain exactly: {}",
+                expected_names.join(", ")
+            ),
+        );
     }
 
-    for (name, expected_hash) in metadata.files {
+    for (name, expected_contents) in expected {
         let relative = format!("contracts/generated/{name}");
         match std::fs::read(context.root.join(&relative)) {
             Ok(contents) => {
                 let actual_hash = sha256_hex(&contents);
-                let source = String::from_utf8_lossy(&contents);
-                if actual_hash != expected_hash
-                    || !source.contains(&format!("source-sha256: {}", metadata.source_hash))
+                let recorded_hash = metadata.files.get(&name);
+                if contents != expected_contents.as_bytes()
+                    || recorded_hash.is_none_or(|expected_hash| actual_hash != *expected_hash)
                 {
                     report.error(
                         "BELF-GENERATED-HASH",
                         &relative,
-                        "generated binding content does not match generation metadata",
+                        "generated binding content does not match canonical sources",
                     );
                 }
             }
