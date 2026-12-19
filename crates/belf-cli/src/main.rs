@@ -4,8 +4,9 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use belf_sdk::{
-    Preset, ResourceKind, ScaffoldOptions, ValidationLevel, add_resource, build_registry,
-    generate_bindings, render_human_report, scaffold_module, validate_module,
+    Preset, ResourceKind, RunnerError, ScaffoldOptions, ValidationLevel, add_resource,
+    build_registry, doctor, generate_bindings, package_module, render_human_report,
+    run_declared_tests, scaffold_module, validate_module,
 };
 
 #[derive(Debug, Parser)]
@@ -124,8 +125,14 @@ fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            let exit_code = error
+                .downcast_ref::<RunnerError>()
+                .and_then(RunnerError::exit_code)
+                .and_then(|code| u8::try_from(code).ok())
+                .map(ExitCode::from)
+                .unwrap_or(ExitCode::FAILURE);
             eprintln!("{error}");
-            ExitCode::FAILURE
+            exit_code
         }
     }
 }
@@ -167,6 +174,27 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Module {
             command: ModuleCommand::Check(args),
         } => run_validation(args, ValidationLevel::Check)?,
+        Command::Module {
+            command: ModuleCommand::Test(args),
+        } => {
+            let report = run_declared_tests(&args.path)?;
+            for result in &report.commands {
+                print!("{}", result.stdout);
+                eprint!("{}", result.stderr);
+            }
+            println!("Passed {} declared test command(s)", report.commands.len());
+        }
+        Command::Module {
+            command: ModuleCommand::Package(args),
+        } => {
+            let result = package_module(&args.path, &args.output)?;
+            println!(
+                "Packaged {} files at {} (sha256 {})",
+                result.files.len(),
+                result.archive_path.display(),
+                result.archive_sha256
+            );
+        }
         Command::Registry {
             command: RegistryCommand::Build(args),
         } => {
@@ -177,7 +205,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 args.output.display()
             );
         }
-        Command::Module { .. } | Command::Doctor => {}
+        Command::Doctor => {
+            let report = doctor();
+            for tool in report.tools {
+                let status = if tool.available {
+                    "available"
+                } else {
+                    "missing"
+                };
+                let version = tool
+                    .version
+                    .map(|version| format!(" — {version}"))
+                    .unwrap_or_default();
+                println!("{:<8} {status}{version}", tool.name);
+            }
+        }
     }
     Ok(())
 }

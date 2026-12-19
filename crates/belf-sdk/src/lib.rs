@@ -5,9 +5,11 @@ pub mod contract;
 pub mod generate;
 pub mod identity;
 pub mod manifest;
+pub mod package;
 pub mod protocol;
 pub mod registry;
 pub mod resource;
+pub mod runner;
 pub mod scaffold;
 mod templates;
 pub mod validation;
@@ -21,6 +23,7 @@ pub use identity::{DerivedNames, ModuleId, ModuleIdError};
 pub use manifest::{
     Diagnostic, DiagnosticSeverity, ManifestLoadError, ModuleManifest, ValidationReport,
 };
+pub use package::{PackageError, PackageFile, PackageResult, package_module};
 pub use protocol::{MessageKind, ProtocolEnvelope};
 pub use registry::{
     Registry, RegistryError, RegistryFrontend, RegistryModule, RegistryRoute, RegistryRuntime,
@@ -28,6 +31,10 @@ pub use registry::{
 };
 pub use resource::{
     ResourceError, ResourceKind, ResourceKindParseError, ResourceResult, add_resource,
+};
+pub use runner::{
+    DoctorReport, RunnerError, TestCommandResult, TestRunReport, ToolStatus, doctor,
+    run_declared_tests,
 };
 pub use scaffold::{Preset, ScaffoldError, ScaffoldOptions, ScaffoldResult, scaffold_module};
 pub use validation::{ValidationLevel, render_human_report, validate_module};

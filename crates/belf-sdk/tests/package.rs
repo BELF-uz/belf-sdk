@@ -1,0 +1,270 @@
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use belf_sdk::{
+    ModuleManifest, PackageError, Preset, ResourceKind, RunnerError, ScaffoldOptions, add_resource,
+    doctor, generate_bindings, package_module, run_declared_tests, scaffold_module,
+};
+use sha2::{Digest, Sha256};
+use zip::ZipArchive;
+
+static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+
+struct TestDirectory(PathBuf);
+
+impl TestDirectory {
+    fn new(label: &str) -> Self {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "belf-sdk-package-{label}-{}-{sequence}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn strict_module(&self) -> PathBuf {
+        let root = scaffold_module(ScaffoldOptions {
+            module_id: "calendar".to_owned(),
+            preset: Preset::Fullstack,
+            language: None,
+            destination: self.0.join("module"),
+            in_place: true,
+        })
+        .unwrap()
+        .root;
+        add_resource(&root, ResourceKind::Route, "list-events").unwrap();
+        add_resource(&root, ResourceKind::Event, "event-created").unwrap();
+        add_resource(&root, ResourceKind::Handler, "event-archived").unwrap();
+        add_resource(&root, ResourceKind::Migration, "create-events").unwrap();
+        add_resource(&root, ResourceKind::Rpc, "get-events").unwrap();
+        write_layer_tests(&root);
+        set_test_commands(&root, &["rustc --version"]);
+        generate_bindings(&root).unwrap();
+        root
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn declared_test_commands_run_in_the_module_directory() {
+    let temp = TestDirectory::new("runner-success");
+    let root = temp.strict_module();
+
+    let result = run_declared_tests(&root).unwrap();
+
+    assert_eq!(result.commands.len(), 1);
+    assert_eq!(result.commands[0].command, "rustc --version");
+    assert!(result.commands[0].stdout.contains("rustc"));
+}
+
+#[test]
+fn missing_test_tools_are_reported_before_process_execution() {
+    let temp = TestDirectory::new("runner-missing");
+    let root = temp.strict_module();
+    set_test_commands(&root, &["belf-tool-that-does-not-exist --version"]);
+    generate_bindings(&root).unwrap();
+
+    let error = run_declared_tests(&root).unwrap_err();
+
+    assert!(matches!(error, RunnerError::MissingTool { .. }));
+    assert!(error.to_string().contains("belf-tool-that-does-not-exist"));
+}
+
+#[test]
+fn tests_stop_at_strict_validation_before_running_commands() {
+    let temp = TestDirectory::new("runner-validation");
+    let root = scaffold_module(ScaffoldOptions {
+        module_id: "calendar".to_owned(),
+        preset: Preset::Fullstack,
+        language: None,
+        destination: temp.0.join("invalid"),
+        in_place: true,
+    })
+    .unwrap()
+    .root;
+
+    let error = run_declared_tests(&root).unwrap_err();
+
+    assert!(matches!(error, RunnerError::InvalidModule { .. }));
+    assert!(error.to_string().contains("BELF-GENERATED-MISSING"));
+}
+
+#[test]
+fn failed_test_command_preserves_its_exit_status() {
+    let temp = TestDirectory::new("runner-failure");
+    let root = temp.strict_module();
+    set_test_commands(&root, &["sh -c 'exit 7'"]);
+    generate_bindings(&root).unwrap();
+
+    let error = run_declared_tests(&root).unwrap_err();
+
+    assert!(matches!(
+        error,
+        RunnerError::CommandFailed {
+            exit_code: Some(7),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn doctor_reports_required_and_optional_language_toolchains() {
+    let report = doctor();
+    let names = report
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect::<Vec<_>>();
+
+    assert_eq!(names, ["cargo", "rustc", "node", "npm", "dotnet", "go"]);
+    assert!(
+        report
+            .tools
+            .iter()
+            .find(|tool| tool.name == "cargo")
+            .is_some_and(|tool| tool.available)
+    );
+}
+
+#[test]
+fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
+    let temp = TestDirectory::new("inventory");
+    let root = temp.strict_module();
+
+    let result = package_module(&root, &temp.0.join("out")).unwrap();
+    let file = fs::File::open(&result.archive_path).unwrap();
+    let mut archive = ZipArchive::new(file).unwrap();
+    let names = (0..archive.len())
+        .map(|index| {
+            archive
+                .by_index(index)
+                .unwrap()
+                .name()
+                .unwrap()
+                .into_owned()
+        })
+        .collect::<Vec<_>>();
+    let mut sorted = names.clone();
+    sorted.sort();
+
+    assert_eq!(names, sorted);
+    for required in [
+        "SHA256SUMS",
+        "belf.module.yaml",
+        "contracts/module.contract.json",
+        "contracts/generated/generation.json",
+        "docs/MODULE.md",
+        "db/migrations/0001_calendar_create_events.sql",
+        "frontend/index.jsx",
+    ] {
+        assert!(
+            names.iter().any(|name| name == required),
+            "missing {required}"
+        );
+    }
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).unwrap();
+        let modified = entry.last_modified().unwrap();
+        assert_eq!(modified.year(), 1980);
+        assert_eq!(modified.month(), 1);
+        assert_eq!(modified.day(), 1);
+        assert_eq!(modified.hour(), 0);
+        assert_eq!(modified.minute(), 0);
+        assert_eq!(modified.second(), 0);
+    }
+
+    let mut checksum_file = archive.by_name("SHA256SUMS").unwrap();
+    let mut checksums = String::new();
+    checksum_file.read_to_string(&mut checksums).unwrap();
+    drop(checksum_file);
+    for line in checksums.lines() {
+        let (expected, path) = line.split_once("  ").unwrap();
+        let mut entry = archive.by_name(path).unwrap();
+        let mut contents = Vec::new();
+        entry.read_to_end(&mut contents).unwrap();
+        assert_eq!(expected, hex(&Sha256::digest(&contents)));
+    }
+}
+
+#[test]
+fn identical_inputs_produce_byte_for_byte_identical_archives() {
+    let temp = TestDirectory::new("deterministic");
+    let root = temp.strict_module();
+
+    let first = package_module(&root, &temp.0.join("first")).unwrap();
+    let second = package_module(&root, &temp.0.join("second")).unwrap();
+
+    assert_eq!(
+        fs::read(first.archive_path).unwrap(),
+        fs::read(second.archive_path).unwrap()
+    );
+    assert_eq!(first.archive_sha256, second.archive_sha256);
+    assert_eq!(first.files, second.files);
+}
+
+#[test]
+fn relative_output_paths_cannot_escape_the_module_root() {
+    let temp = TestDirectory::new("output-escape");
+    let root = temp.strict_module();
+
+    let error = package_module(&root, Path::new("../outside")).unwrap_err();
+
+    assert!(matches!(error, PackageError::UnsafePath { .. }));
+}
+
+#[test]
+#[cfg(unix)]
+fn packaging_stops_at_validation_and_rejects_symlink_escapes() {
+    let temp = TestDirectory::new("symlink");
+    let root = temp.strict_module();
+    std::os::unix::fs::symlink("/etc/passwd", root.join("services/calendar-escape.ts")).unwrap();
+
+    let error = package_module(&root, &temp.0.join("out")).unwrap_err();
+
+    assert!(matches!(error, PackageError::InvalidModule { .. }));
+    assert!(error.to_string().contains("BELF-FS-SYMLINK"));
+}
+
+fn write_layer_tests(root: &Path) {
+    for (relative, layer) in [
+        ("tests/contracts/calendar-contract.test.ts", "contract"),
+        (
+            "tests/permissions/calendar-permissions.test.ts",
+            "permission",
+        ),
+        ("tests/events/calendar-events.test.ts", "event"),
+        (
+            "tests/integration/calendar-integration.test.ts",
+            "integration",
+        ),
+    ] {
+        fs::write(
+            root.join(relative),
+            format!("export const {layer}BoundaryIsTested = true;\n"),
+        )
+        .unwrap();
+    }
+}
+
+fn set_test_commands(root: &Path, commands: &[&str]) {
+    let path = root.join("belf.module.yaml");
+    let mut manifest = ModuleManifest::load(&path).unwrap();
+    manifest.tests.commands = commands
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    fs::write(path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
