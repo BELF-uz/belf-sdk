@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Belf.EmployeeMonitoring.Module</AssemblyName>
+    <RootNamespace>Belf.Modules.EmployeeMonitoring</RootNamespace>
+    <OutputPath>bin/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
+</Project>

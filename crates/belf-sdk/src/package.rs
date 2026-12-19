@@ -138,7 +138,7 @@ fn collect_entries(
         if file_type.is_dir() {
             if matches!(
                 entry.file_name().to_string_lossy().as_ref(),
-                ".git" | "target" | "node_modules"
+                ".git" | "target" | "node_modules" | "obj"
             ) {
                 continue;
             }

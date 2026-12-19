@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "calendar",
+  "version": "0.1.0",
+  "types": {
+    "EventCreatedPayload": {
+      "fields": {
+        "entityId": {
+          "type": "id",
+          "required": true
+        }
+      }
+    },
+    "ListEventsInput": {
+      "fields": {
+        "organizationId": {
+          "type": "id",
+          "required": true
+        }
+      }
+    },
+    "ListEventsResult": {
+      "fields": {
+        "entityIds": {
+          "type": "array",
+          "required": true,
+          "items": "id"
+        }
+      }
+    }
+  },
+  "commands": [
+    {
+      "id": "calendar.list-events",
+      "input": "ListEventsInput",
+      "output": "ListEventsResult"
+    }
+  ],
+  "events": [
+    {
+      "id": "calendar.event-created",
+      "payload": "EventCreatedPayload",
+      "idempotency": "required"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+schemaVersion: 1
+id: employee-monitoring
+displayName:
+  en: Employee Monitoring
+  ru: Мониторинг сотрудников
+version: 0.1.0
+compatibility:
+  core: '>=1.0.0, <2.0.0'
+  protocol: 1
+runtime:
+  kind: native
+  language: csharp
+  entrypoint: bin/Belf.EmployeeMonitoring.Module.dll
+clientRequirements:
+  required: true
+  version: '>=1.4.0, <2.0.0'
+  capabilities:
+  - employee-monitoring.system-events
+  - employee-monitoring.screen-capture
+dependsOn: []
+permissions:
+- id: employee-monitoring.start-session
+routes:
+- id: employee-monitoring.start-session
+  method: POST
+  path: /start-session
+  permission: employee-monitoring.start-session
+  handler: adapters/http/employee-monitoring-start-session-route
+  authorization:
+  - organization
+  - module
+  - permission
+  - contract
+events:
+  publishes:
+  - id: employee-monitoring.activity-recorded
+    contract: ActivityRecordedPayload
+    delivery: after-commit
+  subscribes:
+  - id: employee-monitoring.policy-updated
+    handler: adapters/events/employee-monitoring-policy-updated-handler
+    idempotent: true
+jobs:
+- id: employee-monitoring.flush-activity
+  schedule: 0 9 * * *
+  handler: adapters/jobs/employee-monitoring-flush-activity-job
+data:
+  tables: []
+  storage:
+  - modules/employee-monitoring/
+  migrations: forward-only
+personalData:
+- category: employee-activity
+  fields:
+  - employeeId
+  - activityId
+  - capturedAt
+  exportable: true
+  erasable: true
+hooks:
+  onEnable: null
+  onDisable: null
+  exportPersonalData: services/employee-monitoring-export-personal-data.cs
+  deletePersonalData: services/employee-monitoring-delete-personal-data.cs
+tests:
+  commands:
+  - dotnet build --nologo
+  - dotnet test --no-build --nologo

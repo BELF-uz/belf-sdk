@@ -1,0 +1,79 @@
+schemaVersion: 1
+id: calendar
+displayName:
+  en: Calendar
+  ru: Календарь
+version: 0.1.0
+compatibility:
+  core: '>=1.0.0, <2.0.0'
+  protocol: 1
+runtime:
+  kind: node
+  language: typescript
+  entrypoint: dist/index.js
+dependsOn: []
+permissions:
+- id: calendar.list-events
+- id: calendar.read
+- id: calendar.get-events
+routes:
+- id: calendar.list-events
+  method: POST
+  path: /list-events
+  permission: calendar.list-events
+  handler: adapters/http/calendar-list-events-route
+  authorization:
+  - organization
+  - module
+  - permission
+  - contract
+rpcs:
+- id: calendar.get-events
+  function: calendar_get_events
+  permission: calendar.get-events
+events:
+  publishes:
+  - id: calendar.event-created
+    contract: EventCreatedPayload
+    delivery: after-commit
+  subscribes:
+  - id: calendar.event-archived
+    handler: adapters/events/calendar-event-archived-handler
+    idempotent: true
+jobs:
+- id: calendar.daily-reminder
+  schedule: 0 9 * * *
+  handler: adapters/jobs/calendar-daily-reminder-job
+data:
+  tables:
+  - calendar_events
+  storage: []
+  migrations: forward-only
+personalData: []
+hooks:
+  onEnable: null
+  onDisable: null
+  exportPersonalData: null
+  deletePersonalData: null
+frontend:
+  entrypoint: frontend/index.jsx
+  routes:
+  - id: calendar
+    path: /calendar
+    component: CalendarRoot
+  - id: calendar.overview
+    path: /calendar/overview
+    component: CalendarOverviewPage
+  menu:
+  - id: calendar
+    route: /calendar
+    label: modules.calendar.menu
+  - id: calendar.overview
+    route: /calendar/overview
+    label: modules.calendar.pages.overview
+  translations:
+  - ru
+  - en
+tests:
+  commands:
+  - npm test

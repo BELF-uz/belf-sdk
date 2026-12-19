@@ -212,6 +212,22 @@ The package contains a sorted file inventory and `SHA256SUMS`. It is a build
 artifact, not a marketplace signature. Publishing systems verify, scan, sign,
 and distribute it separately.
 
+## Reference modules
+
+Two retained modules exercise the same manifest, protocol, validation, registry,
+test, and package workflow:
+
+- [`calendar`](../examples/modules/calendar/README.md) is a full-stack
+  TypeScript module with a frontend contribution and no installed-client
+  requirement;
+- [`employee-monitoring`](../examples/modules/employee-monitoring/README.md) is
+  a native C# module whose manifest requires a compatible BELF client and
+  module-scoped monitoring capabilities.
+
+Use them as executable architecture examples, not as files to copy by hand.
+Create new modules with the CLI so every name continues to derive from the
+immutable module ID.
+
 ## Adding another runtime language
 
 A runtime integration must consume the canonical manifest, contract, and

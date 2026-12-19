@@ -139,6 +139,8 @@ fn doctor_reports_required_and_optional_language_toolchains() {
 fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
     let temp = TestDirectory::new("inventory");
     let root = temp.strict_module();
+    fs::create_dir_all(root.join("obj")).unwrap();
+    fs::write(root.join("obj/restore-cache.json"), "machine-local").unwrap();
 
     let result = package_module(&root, &temp.0.join("out")).unwrap();
     let file = fs::File::open(&result.archive_path).unwrap();
@@ -171,6 +173,7 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
             "missing {required}"
         );
     }
+    assert!(!names.iter().any(|name| name.starts_with("obj/")));
     for index in 0..archive.len() {
         let entry = archive.by_index(index).unwrap();
         let modified = entry.last_modified().unwrap();

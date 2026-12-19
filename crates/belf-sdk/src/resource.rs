@@ -451,7 +451,7 @@ fn plan_route_files(
             plan.create(
                 format!("adapters/http/{module_id}-{name}-route.cs").into(),
                 format!(
-                    "namespace Belf.Modules.{module_pascal}.Adapters.Http;\n\npublic sealed class {type_name}Route {{ }}\n",
+                    "using Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Http;\n\npublic sealed record {type_name}RouteContext(string OrganizationId, string ActorId);\n\npublic interface I{type_name}RouteGuards\n{{\n    Task<{type_name}RouteContext> OrganizationAsync(object request, CancellationToken cancellationToken);\n    Task ModuleEnabledAsync(string organizationId, string moduleId, CancellationToken cancellationToken);\n    Task PermissionAsync(string organizationId, string actorId, string permission, CancellationToken cancellationToken);\n    Task ContractAsync(object request, string contractName, CancellationToken cancellationToken);\n}}\n\npublic sealed class {type_name}Route({type_name}Service service, I{type_name}RouteGuards guards)\n{{\n    public async Task<object> InvokeAsync(object request, CancellationToken cancellationToken = default)\n    {{\n        var context = await guards.OrganizationAsync(request, cancellationToken);\n        await guards.ModuleEnabledAsync(context.OrganizationId, \"{module_id}\", cancellationToken);\n        await guards.PermissionAsync(context.OrganizationId, context.ActorId, \"{module_id}.{name}\", cancellationToken);\n        await guards.ContractAsync(request, \"{type_name}Input\", cancellationToken);\n        return service.Execute(context.OrganizationId, context.ActorId);\n    }}\n}}\n",
                     module_pascal = pascal(module_id)
                 )
                 .into_bytes(),
@@ -480,7 +480,7 @@ fn plan_event_files(
         "csharp" => plan.create(
             format!("services/{module_id}-{name}-publisher.cs").into(),
             format!(
-                "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed class {type_name}Publisher {{ }}\n",
+                "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed record {type_name}Event(string Id, string Name, string EntityId, string IdempotencyKey);\n\npublic interface I{type_name}EventOutbox\n{{\n    Task PublishAfterCommitAsync({type_name}Event moduleEvent, CancellationToken cancellationToken);\n}}\n\npublic sealed class {type_name}Publisher(I{type_name}EventOutbox outbox)\n{{\n    public Task PublishAsync(string eventId, string entityId, CancellationToken cancellationToken = default) =>\n        outbox.PublishAfterCommitAsync(\n            new {type_name}Event(eventId, \"{module_id}.{name}\", entityId, eventId),\n            cancellationToken);\n}}\n",
                 module_pascal = pascal(module_id)
             )
             .into_bytes(),
@@ -518,7 +518,7 @@ fn plan_handler_files(
             plan.create(
                 format!("services/{module_id}-{name}-handler-service.cs").into(),
                 format!(
-                    "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed class {type_name}HandlerService {{ }}\n",
+                    "namespace Belf.Modules.{module_pascal}.Services;\n\npublic interface I{type_name}ProcessedEventStore\n{{\n    Task<bool> ClaimAsync(string idempotencyKey, CancellationToken cancellationToken);\n}}\n\npublic sealed record {type_name}HandlerResult(bool Duplicate, string EntityId);\n\npublic sealed class {type_name}HandlerService(I{type_name}ProcessedEventStore store)\n{{\n    public async Task<{type_name}HandlerResult> HandleAsync(string idempotencyKey, string entityId, CancellationToken cancellationToken = default)\n    {{\n        if (!await store.ClaimAsync(idempotencyKey, cancellationToken))\n        {{\n            return new {type_name}HandlerResult(true, entityId);\n        }}\n\n        return new {type_name}HandlerResult(false, entityId);\n    }}\n}}\n",
                     module_pascal = pascal(module_id)
                 )
                 .into_bytes(),
@@ -526,7 +526,7 @@ fn plan_handler_files(
             plan.create(
                 format!("adapters/events/{module_id}-{name}-handler.cs").into(),
                 format!(
-                    "namespace Belf.Modules.{module_pascal}.Adapters.Events;\n\npublic sealed class {type_name}Handler {{ }}\n",
+                    "using Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Events;\n\npublic sealed class {type_name}Handler({type_name}HandlerService service)\n{{\n    public Task<{type_name}HandlerResult> HandleAsync(string idempotencyKey, string entityId, CancellationToken cancellationToken = default) =>\n        service.HandleAsync(idempotencyKey, entityId, cancellationToken);\n}}\n",
                     module_pascal = pascal(module_id)
                 )
                 .into_bytes(),
@@ -565,7 +565,7 @@ fn plan_job_files(
             plan.create(
                 format!("services/{module_id}-{name}-job-service.cs").into(),
                 format!(
-                    "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed class {type_name}JobService {{ }}\n",
+                    "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed record {type_name}JobResult(string ModuleId, string OrganizationId);\n\npublic sealed class {type_name}JobService\n{{\n    public Task<{type_name}JobResult> RunAsync(string organizationId, CancellationToken cancellationToken = default) =>\n        Task.FromResult(new {type_name}JobResult(\"{module_id}\", organizationId));\n}}\n",
                     module_pascal = pascal(module_id)
                 )
                 .into_bytes(),
@@ -573,7 +573,7 @@ fn plan_job_files(
             plan.create(
                 format!("adapters/jobs/{module_id}-{name}-job.cs").into(),
                 format!(
-                    "namespace Belf.Modules.{module_pascal}.Adapters.Jobs;\n\npublic sealed class {type_name}Job {{ }}\n",
+                    "using Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Jobs;\n\npublic sealed class {type_name}Job({type_name}JobService service)\n{{\n    public Task<{type_name}JobResult> RunAsync(string organizationId, CancellationToken cancellationToken = default) =>\n        service.RunAsync(organizationId, cancellationToken);\n}}\n",
                     module_pascal = pascal(module_id)
                 )
                 .into_bytes(),

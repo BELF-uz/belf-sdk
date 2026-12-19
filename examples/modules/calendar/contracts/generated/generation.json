@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": "0.1.0",
+  "moduleId": "calendar",
+  "sourceHash": "878fe937eddf319323c7c66aed6b97b933c785a7b794062a6221ae4044bce1ba",
+  "files": {
+    "Contracts.cs": "28468ee7449c55fd8700b4ce22a835210f2f2fa6a6cd35023ac0d4be9bd9591d",
+    "contracts.go": "4ce517a0eae77f4edb2d4e3321530e1026fb06c92ffc5f3a369ddf1817687db5",
+    "contracts.rs": "6cf62ace61355538bb34b12ead0ce82e63866f88045ad495d02b92278563911d",
+    "contracts.ts": "ab335f7e9fdcbda727016eb2eab4c042a6490ec2db021600b608c39f289ac6cd"
+  }
+}

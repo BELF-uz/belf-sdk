@@ -95,6 +95,14 @@ The module can later replace selected internals with Rust if profiling shows a
 benefit. Its public contract and registry identity do not change with the
 implementation language.
 
+The retained
+[`employee-monitoring` reference module](../examples/modules/employee-monitoring/README.md)
+demonstrates this browser-first split, including declarative client capability
+requirements, C# compilation, personal-data hooks, and the common CLI workflow.
+The [`calendar` reference module](../examples/modules/calendar/README.md)
+demonstrates a full-stack browser module that has no installed-client
+dependency.
+
 ## `belf-saas` migration
 
 Replace handwritten screen/menu imports incrementally:

@@ -22,7 +22,8 @@ Reproducibility rules are:
 - compression is `Stored` to avoid compressor-version variation;
 - every ZIP timestamp is `1980-01-01 00:00:00`;
 - file permissions are fixed to `0644`;
-- `.git`, `target`, and `node_modules` directories are excluded;
+- `.git`, `target`, `node_modules`, and build-intermediate `obj` directories are
+  excluded;
 - prior `*.belf.zip` files and temporary package files are excluded;
 - symlinks and non-regular entries are rejected;
 - `SHA256SUMS` is generated from all other included files.
