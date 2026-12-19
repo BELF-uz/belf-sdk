@@ -61,3 +61,29 @@ fn module_new_rejects_unsafe_ids_without_side_effects() {
 
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn module_add_generates_a_route_inside_an_existing_module() {
+    let temp = TestDirectory::new();
+    Command::cargo_bin("belf")
+        .unwrap()
+        .current_dir(temp.path())
+        .args(["module", "new", "calendar"])
+        .assert()
+        .success();
+    let module_root = temp.path().join("calendar");
+
+    Command::cargo_bin("belf")
+        .unwrap()
+        .current_dir(&module_root)
+        .args(["module", "add", "route", "list-events"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("calendar.list-events"));
+
+    assert!(
+        module_root
+            .join("adapters/http/calendar-list-events-route.ts")
+            .is_file()
+    );
+}

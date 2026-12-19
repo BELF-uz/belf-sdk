@@ -22,6 +22,8 @@ pub struct ModuleManifest {
     pub depends_on: Vec<DependencyManifest>,
     pub permissions: Vec<PermissionManifest>,
     pub routes: Vec<RouteManifest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rpcs: Vec<RpcManifest>,
     pub events: EventsManifest,
     pub jobs: Vec<JobManifest>,
     pub data: DataManifest,
@@ -86,6 +88,7 @@ impl ModuleManifest {
         let dependency_ids = self.validate_dependencies(&mut report);
         let permission_ids = self.validate_permissions(&mut report, &names);
         self.validate_routes(&mut report, &permission_ids);
+        self.validate_rpcs(&mut report, &permission_ids, &names);
         self.validate_events(&mut report, &dependency_ids, &names);
         self.validate_jobs(&mut report, &names);
         self.validate_data(&mut report, &names);
@@ -199,6 +202,36 @@ impl ModuleManifest {
                     "BELF-MANIFEST-ROUTE",
                     format!("routes[{index}]"),
                     "route path and handler must be safe module-local paths",
+                );
+            }
+        }
+    }
+
+    fn validate_rpcs(
+        &self,
+        report: &mut ValidationReport,
+        permission_ids: &HashSet<String>,
+        names: &DerivedNames,
+    ) {
+        let mut ids = HashSet::new();
+        let mut functions = HashSet::new();
+        for (index, rpc) in self.rpcs.iter().enumerate() {
+            if !rpc.id.starts_with(&names.event_prefix)
+                || !ids.insert(rpc.id.clone())
+                || !rpc.function.starts_with(&names.sql_prefix)
+                || !functions.insert(rpc.function.clone())
+            {
+                report.error(
+                    "BELF-MANIFEST-RPC",
+                    format!("rpcs[{index}]"),
+                    format!("RPC `{}` must be unique and module-owned", rpc.id),
+                );
+            }
+            if !permission_ids.contains(&rpc.permission) {
+                report.error(
+                    "BELF-MANIFEST-RPC-PERMISSION",
+                    format!("rpcs[{index}].permission"),
+                    format!("permission `{}` is not declared", rpc.permission),
                 );
             }
         }
@@ -363,6 +396,14 @@ pub struct RouteManifest {
     pub permission: String,
     pub handler: String,
     pub authorization: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RpcManifest {
+    pub id: String,
+    pub function: String,
+    pub permission: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

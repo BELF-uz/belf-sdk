@@ -40,6 +40,10 @@
       "type": "array",
       "items": { "$ref": "#/$defs/route" }
     },
+    "rpcs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/rpc" }
+    },
     "events": { "$ref": "#/$defs/events" },
     "jobs": {
       "type": "array",
@@ -123,6 +127,16 @@
           "minItems": 4,
           "maxItems": 4
         }
+      }
+    },
+    "rpc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "function", "permission"],
+      "properties": {
+        "id": { "type": "string", "minLength": 3 },
+        "function": { "type": "string", "minLength": 3 },
+        "permission": { "type": "string", "minLength": 3 }
       }
     },
     "publishedEvent": {

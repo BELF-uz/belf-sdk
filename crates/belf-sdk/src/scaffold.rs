@@ -26,6 +26,7 @@ const CANONICAL_DIRECTORIES: &[&str] = &[
     "db/policies",
     "db/tests",
     "frontend/i18n",
+    "frontend/pages",
     "frontend/styles",
     "frontend/tests",
     "tests/contracts",
@@ -355,6 +356,7 @@ fn build_manifest(
         depends_on: Vec::new(),
         permissions: Vec::new(),
         routes: Vec::new(),
+        rpcs: Vec::new(),
         events: EventsManifest {
             publishes: Vec::new(),
             subscribes: Vec::new(),

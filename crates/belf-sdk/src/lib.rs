@@ -4,6 +4,7 @@ pub mod contract;
 pub mod identity;
 pub mod manifest;
 pub mod protocol;
+pub mod resource;
 pub mod scaffold;
 mod templates;
 
@@ -16,4 +17,7 @@ pub use manifest::{
     Diagnostic, DiagnosticSeverity, ManifestLoadError, ModuleManifest, ValidationReport,
 };
 pub use protocol::{MessageKind, ProtocolEnvelope};
+pub use resource::{
+    ResourceError, ResourceKind, ResourceKindParseError, ResourceResult, add_resource,
+};
 pub use scaffold::{Preset, ScaffoldError, ScaffoldOptions, ScaffoldResult, scaffold_module};

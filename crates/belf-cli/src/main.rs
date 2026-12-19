@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use belf_sdk::{Preset, ScaffoldOptions, scaffold_module};
+use belf_sdk::{Preset, ResourceKind, ScaffoldOptions, add_resource, scaffold_module};
 
 #[derive(Debug, Parser)]
 #[command(name = "belf", version, about = "Build and verify BELF modules")]
@@ -126,6 +126,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 in_place: args.in_place,
             })?;
             println!("Created BELF module at {}", result.root.display());
+        }
+        Command::Module {
+            command: ModuleCommand::Add(args),
+        } => {
+            let kind = args.kind.parse::<ResourceKind>()?;
+            let result = add_resource(&args.path, kind, &args.name)?;
+            println!("Added {} {}", result.kind, result.logical_id);
         }
         Command::Module { .. } | Command::Registry { .. } | Command::Doctor => {}
     }
