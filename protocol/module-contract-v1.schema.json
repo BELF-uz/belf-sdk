@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sdk.belf.uz/protocol/module-contract-v1.schema.json",
+  "title": "BELF Module Contract v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "moduleId", "version", "types", "commands", "events"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "moduleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "version": { "type": "string", "minLength": 1 },
+    "types": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Z][A-Za-z0-9]*$" },
+      "additionalProperties": { "$ref": "#/$defs/typeDefinition" }
+    },
+    "commands": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/command" }
+    },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/event" }
+    }
+  },
+  "$defs": {
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "required"],
+      "properties": {
+        "type": {
+          "enum": [
+            "id",
+            "string",
+            "boolean",
+            "integer",
+            "number",
+            "timestamp",
+            "bytes",
+            "json",
+            "reference",
+            "array"
+          ]
+        },
+        "required": { "type": "boolean" },
+        "items": { "type": "string", "minLength": 1 },
+        "reference": { "type": "string", "minLength": 1 }
+      }
+    },
+    "typeDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fields"],
+      "properties": {
+        "fields": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/field" }
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "input", "output"],
+      "properties": {
+        "id": { "type": "string", "minLength": 3 },
+        "input": { "type": "string", "minLength": 1 },
+        "output": { "type": "string", "minLength": 1 }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "payload", "idempotency"],
+      "properties": {
+        "id": { "type": "string", "minLength": 3 },
+        "payload": { "type": "string", "minLength": 1 },
+        "idempotency": { "const": "required" }
+      }
+    }
+  }
+}

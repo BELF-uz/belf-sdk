@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "calendar",
+  "version": "0.1.0",
+  "types": {
+    "CalendarEventRef": {
+      "fields": {
+        "eventId": { "type": "id", "required": true },
+        "organizationId": { "type": "id", "required": true }
+      }
+    },
+    "CreateEventInput": {
+      "fields": {
+        "organizationId": { "type": "id", "required": true },
+        "title": { "type": "string", "required": true },
+        "startsAt": { "type": "timestamp", "required": true }
+      }
+    },
+    "CreateEventResult": {
+      "fields": {
+        "eventId": { "type": "id", "required": true }
+      }
+    },
+    "ListEventsInput": {
+      "fields": {
+        "organizationId": { "type": "id", "required": true }
+      }
+    },
+    "ListEventsResult": {
+      "fields": {
+        "eventIds": { "type": "array", "required": true, "items": "id" }
+      }
+    }
+  },
+  "commands": [
+    {
+      "id": "calendar.create-event",
+      "input": "CreateEventInput",
+      "output": "CreateEventResult"
+    },
+    {
+      "id": "calendar.list-events",
+      "input": "ListEventsInput",
+      "output": "ListEventsResult"
+    }
+  ],
+  "events": [
+    {
+      "id": "calendar.event-created",
+      "payload": "CalendarEventRef",
+      "idempotency": "required"
+    }
+  ]
+}

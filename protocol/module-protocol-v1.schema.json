@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sdk.belf.uz/protocol/module-protocol-v1.schema.json",
+  "title": "BELF Module Protocol v1 Envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "messageId",
+    "moduleId",
+    "kind",
+    "name",
+    "timestamp",
+    "payload"
+  ],
+  "properties": {
+    "protocolVersion": { "const": 1 },
+    "messageId": { "$ref": "#/$defs/opaqueId" },
+    "moduleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "organizationId": { "$ref": "#/$defs/opaqueId" },
+    "kind": { "enum": ["command", "result", "event", "error", "health"] },
+    "name": { "type": "string", "minLength": 1 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "idempotencyKey": { "$ref": "#/$defs/opaqueId" },
+    "payload": {}
+  },
+  "$defs": {
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+    }
+  }
+}
