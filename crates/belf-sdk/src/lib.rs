@@ -1,5 +1,6 @@
 //! Domain rules and generators for BELF modules.
 
+mod checks;
 pub mod contract;
 pub mod generate;
 pub mod identity;
@@ -9,6 +10,7 @@ pub mod registry;
 pub mod resource;
 pub mod scaffold;
 mod templates;
+pub mod validation;
 
 pub use contract::{
     CommandContract, ContractEvent, ContractField, ContractLoadError, ContractType, ModuleContract,
@@ -28,3 +30,4 @@ pub use resource::{
     ResourceError, ResourceKind, ResourceKindParseError, ResourceResult, add_resource,
 };
 pub use scaffold::{Preset, ScaffoldError, ScaffoldOptions, ScaffoldResult, scaffold_module};
+pub use validation::{ValidationLevel, render_human_report, validate_module};

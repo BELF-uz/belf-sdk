@@ -90,6 +90,7 @@ dependencies = [
  "belf-sdk",
  "clap",
  "predicates",
+ "serde_json",
 ]
 
 [[package]]
@@ -97,6 +98,7 @@ name = "belf-sdk"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "regex",
  "semver",
  "serde",
  "serde_json",

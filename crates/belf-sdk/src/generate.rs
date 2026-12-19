@@ -34,7 +34,7 @@ pub fn generate_bindings(module_root: &Path) -> Result<GeneratedFiles, GenerateE
         });
     }
 
-    let source_hash = source_hash(&manifest, &contract)?;
+    let source_hash = canonical_source_hash(&manifest, &contract)?;
     let mut outputs = BTreeMap::new();
     outputs.insert(
         "contracts.ts".to_owned(),
@@ -55,7 +55,7 @@ pub fn generate_bindings(module_root: &Path) -> Result<GeneratedFiles, GenerateE
 
     let file_hashes = outputs
         .iter()
-        .map(|(name, contents)| (name.clone(), hash_bytes(contents.as_bytes())))
+        .map(|(name, contents)| (name.clone(), sha256_hex(contents.as_bytes())))
         .collect::<BTreeMap<_, _>>();
     let metadata = GenerationMetadata {
         schema_version: 1,
@@ -94,7 +94,7 @@ fn require_valid(source_kind: &'static str, report: ValidationReport) -> Result<
     }
 }
 
-fn source_hash(
+pub(crate) fn canonical_source_hash(
     manifest: &ModuleManifest,
     contract: &ModuleContract,
 ) -> Result<String, GenerateError> {
@@ -655,7 +655,7 @@ fn absolute_path(path: &Path) -> Result<PathBuf, GenerateError> {
     }
 }
 
-fn hash_bytes(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 

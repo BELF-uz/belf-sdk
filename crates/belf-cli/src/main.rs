@@ -4,8 +4,8 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use belf_sdk::{
-    Preset, ResourceKind, ScaffoldOptions, add_resource, build_registry, generate_bindings,
-    scaffold_module,
+    Preset, ResourceKind, ScaffoldOptions, ValidationLevel, add_resource, build_registry,
+    generate_bindings, render_human_report, scaffold_module, validate_module,
 };
 
 #[derive(Debug, Parser)]
@@ -40,9 +40,9 @@ enum ModuleCommand {
     /// Generate language bindings and module metadata.
     Generate(ModulePathArgs),
     /// Validate the manifest and source boundaries.
-    Validate(ModulePathArgs),
+    Validate(ValidationArgs),
     /// Run all strict architecture and security checks.
-    Check(ModulePathArgs),
+    Check(ValidationArgs),
     /// Run the test commands declared by the module.
     Test(ModulePathArgs),
     /// Create a reproducible module archive.
@@ -82,6 +82,20 @@ struct AddResourceArgs {
 struct ModulePathArgs {
     #[arg(default_value = ".")]
     path: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ReportFormatArg {
+    Human,
+    Json,
+}
+
+#[derive(Debug, Args)]
+struct ValidationArgs {
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    #[arg(long, value_enum, default_value_t = ReportFormatArg::Human)]
+    format: ReportFormatArg,
 }
 
 #[derive(Debug, Args)]
@@ -147,6 +161,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 result.source_hash
             );
         }
+        Command::Module {
+            command: ModuleCommand::Validate(args),
+        } => run_validation(args, ValidationLevel::Validate)?,
+        Command::Module {
+            command: ModuleCommand::Check(args),
+        } => run_validation(args, ValidationLevel::Check)?,
         Command::Registry {
             command: RegistryCommand::Build(args),
         } => {
@@ -160,6 +180,22 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Module { .. } | Command::Doctor => {}
     }
     Ok(())
+}
+
+fn run_validation(
+    args: ValidationArgs,
+    level: ValidationLevel,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let report = validate_module(&args.path, level);
+    match args.format {
+        ReportFormatArg::Human => print!("{}", render_human_report(&report)),
+        ReportFormatArg::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+    }
+    if report.is_valid() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("module validation failed").into())
+    }
 }
 
 impl From<PresetArg> for Preset {
