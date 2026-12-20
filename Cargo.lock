@@ -96,6 +96,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "belf-module-host"
+version = "0.1.0"
+dependencies = [
+ "belf-module-protocol",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "belf-module-protocol"
 version = "0.1.0"
 dependencies = [

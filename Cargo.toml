@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/belf-cli",
+    "crates/belf-module-host",
     "crates/belf-module-protocol",
     "crates/belf-sdk",
 ]

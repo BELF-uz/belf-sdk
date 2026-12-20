@@ -53,7 +53,7 @@ impl ProtocolEnvelope {
                 "messageId must be a safe opaque identifier",
             );
         }
-        if !is_module_id(&self.module_id) {
+        if !is_canonical_module_id(&self.module_id) {
             violation(
                 &mut violations,
                 "BELF-PROTOCOL-MODULE-ID",
@@ -157,7 +157,7 @@ fn violation(
     });
 }
 
-fn is_module_id(value: &str) -> bool {
+pub fn is_canonical_module_id(value: &str) -> bool {
     let mut segments = value.split('-');
     let Some(first) = segments.next() else {
         return false;

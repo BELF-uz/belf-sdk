@@ -1,0 +1,18 @@
+[package]
+name = "belf-module-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Runtime registry and native process host for BELF modules"
+
+[lib]
+name = "belf_module_host"
+path = "src/lib.rs"
+
+[dependencies]
+belf-module-protocol = { path = "../belf-module-protocol" }
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
