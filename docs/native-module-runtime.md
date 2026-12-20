@@ -175,6 +175,24 @@ A native module executable must:
 - avoid requiring its language SDK on the endpoint by publishing a
   self-contained runtime artifact.
 
+## Host smoke command
+
+Release builds can exercise a compiled module through the same
+`InstalledModule` and `ModuleProcess` path used by the Rust desktop client:
+
+```bash
+cargo run --manifest-path ../belf-sdk/Cargo.toml \
+  -p belf-module-host --bin belf-module-smoke -- \
+  ./bin/employee-monitoring employee-monitoring 0.1.0 \
+  employee-monitoring.status '{}'
+```
+
+The command creates an isolated installed-module layout, verifies identity and
+the executable hash, requires the `health`/`ready` handshake, sends one command
+with organization and device context, validates result correlation, closes the
+process, and removes the fixture. It is a build-time integration check; the
+employee endpoint does not need Cargo or this helper.
+
 See [Module Protocol v1](module-protocol-v1.md),
 [Backend host integration](backend-host.md), and [Security model](security.md)
 for the surrounding contract, authorization, and trust boundaries.

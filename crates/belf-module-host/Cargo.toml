@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "belf-module-fixture"
 path = "src/bin/belf-module-fixture.rs"
 
+[[bin]]
+name = "belf-module-smoke"
+path = "src/bin/belf-module-smoke.rs"
+
 [dependencies]
 belf-module-protocol = { path = "../belf-module-protocol" }
 semver.workspace = true
