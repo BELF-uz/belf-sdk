@@ -97,6 +97,7 @@ fn resolves_the_declared_executable_beneath_the_active_version() {
             .canonicalize()
             .unwrap()
     );
+    assert_eq!(resolved.executable_sha256().len(), 32);
 }
 
 #[test]

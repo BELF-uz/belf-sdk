@@ -142,6 +142,11 @@ impl InstalledModule {
         &self.executable
     }
 
+    /// Digest captured while validating the immutable installed executable.
+    pub fn executable_sha256(&self) -> &[u8; 32] {
+        &self.executable_sha256
+    }
+
     pub(crate) fn revalidate_for_launch(&self) -> Result<Self, InstallError> {
         let current = Self::resolve(&self.modules_root, &self.descriptor)?;
         if current.executable_sha256 != self.executable_sha256 {
