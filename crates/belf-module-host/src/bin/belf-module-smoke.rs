@@ -113,7 +113,9 @@ impl InstalledFixture {
             std::env::temp_dir().join(format!("belf-module-smoke-{}-{nonce}", std::process::id()));
         let module_root = root.join(module_id);
         let version_root = module_root.join("versions").join(version);
-        let installed_executable = version_root.join("bin").join(module_id);
+        let installed_executable = version_root
+            .join("bin")
+            .join(platform_executable_name(module_id));
         fs::create_dir_all(
             installed_executable
                 .parent()
@@ -165,4 +167,14 @@ fn make_executable(path: &Path) -> Result<(), Box<dyn Error>> {
 #[cfg(not(unix))]
 fn make_executable(_path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
+}
+
+#[cfg(windows)]
+fn platform_executable_name(module_id: &str) -> String {
+    format!("{module_id}.exe")
+}
+
+#[cfg(not(windows))]
+fn platform_executable_name(module_id: &str) -> String {
+    module_id.to_owned()
 }

@@ -84,8 +84,10 @@ impl InstalledModule {
             });
         }
 
-        reject_symlinks(&version_root, &module.runtime.entrypoint)?;
-        let executable_path = version_root.join(&module.runtime.entrypoint);
+        let executable_relative =
+            platform_executable_relative_path(&module.runtime.entrypoint, cfg!(windows));
+        reject_symlinks(&version_root, &executable_relative)?;
+        let executable_path = version_root.join(&executable_relative);
         let metadata = match fs::symlink_metadata(&executable_path) {
             Ok(metadata) => metadata,
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -260,6 +262,16 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, InstallErro
     })
 }
 
+fn platform_executable_relative_path(entrypoint: &Path, windows: bool) -> PathBuf {
+    if windows && entrypoint.extension().is_none() {
+        let mut executable = entrypoint.as_os_str().to_os_string();
+        executable.push(".exe");
+        PathBuf::from(executable)
+    } else {
+        entrypoint.to_path_buf()
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum InstallError {
     #[error("module `{0}` is disabled")]
@@ -305,4 +317,34 @@ pub enum InstallError {
         #[source]
         source: serde_json::Error,
     },
+}
+
+#[cfg(test)]
+mod platform_path_tests {
+    use super::platform_executable_relative_path;
+    use std::path::Path;
+
+    #[test]
+    fn windows_adds_exe_to_an_extension_neutral_entrypoint() {
+        assert_eq!(
+            platform_executable_relative_path(Path::new("bin/employee-monitoring"), true),
+            Path::new("bin/employee-monitoring.exe")
+        );
+    }
+
+    #[test]
+    fn unix_keeps_the_extension_neutral_entrypoint() {
+        assert_eq!(
+            platform_executable_relative_path(Path::new("bin/employee-monitoring"), false),
+            Path::new("bin/employee-monitoring")
+        );
+    }
+
+    #[test]
+    fn windows_preserves_an_explicit_extension() {
+        assert_eq!(
+            platform_executable_relative_path(Path::new("bin/legacy-module.dll"), true),
+            Path::new("bin/legacy-module.dll")
+        );
+    }
 }

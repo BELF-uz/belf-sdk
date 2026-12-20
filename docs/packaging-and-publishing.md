@@ -17,7 +17,9 @@ creates `artifacts/calendar-1.2.0.belf.zip`.
 Reproducibility rules are:
 
 - strict `belf module check` succeeds first;
-- the declared runtime entrypoint exists as a regular file;
+- the declared runtime entrypoint exists as a regular file (an
+  extension-neutral native entrypoint resolves to the same path with `.exe`
+  on Windows);
 - files are addressed by safe UTF-8 paths relative to the module root;
 - portable paths reject backslashes, drive prefixes, control characters,
   traversal components, platform-reserved names, and case-folded collisions;

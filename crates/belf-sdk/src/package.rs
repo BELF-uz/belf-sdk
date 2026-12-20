@@ -39,15 +39,19 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         return Err(invalid_module(validation));
     }
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml"))?;
-    let runtime_relative = Path::new(&manifest.runtime.entrypoint);
+    let runtime_entrypoint = platform_runtime_entrypoint(
+        &manifest.runtime.entrypoint,
+        cfg!(windows) && manifest.runtime.kind == "native",
+    );
+    let runtime_relative = Path::new(&runtime_entrypoint);
     ensure_within(&root, runtime_relative).map_err(|_| PackageError::UnsafePath {
-        path: manifest.runtime.entrypoint.clone(),
+        path: runtime_entrypoint.clone(),
     })?;
     match fs::symlink_metadata(root.join(runtime_relative)) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
         _ => {
             return Err(PackageError::MissingRuntimeArtifact {
-                path: manifest.runtime.entrypoint,
+                path: runtime_entrypoint,
             });
         }
     }
@@ -73,7 +77,7 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         .collect::<String>();
     entries.insert("SHA256SUMS".to_owned(), checksums.into_bytes());
 
-    let archive = create_archive(&entries, &manifest.runtime.entrypoint)?;
+    let archive = create_archive(&entries, &runtime_entrypoint)?;
     replace_archive(&archive_path, &archive)?;
     let files = entries
         .iter()
@@ -298,6 +302,14 @@ fn replace_archive(path: &Path, contents: &[u8]) -> Result<(), PackageError> {
     Ok(())
 }
 
+fn platform_runtime_entrypoint(entrypoint: &str, windows: bool) -> String {
+    if windows && Path::new(entrypoint).extension().is_none() {
+        format!("{entrypoint}.exe")
+    } else {
+        entrypoint.to_owned()
+    }
+}
+
 fn resolve_output(root: &Path, output: &Path) -> Result<PathBuf, PackageError> {
     if output.is_absolute() {
         return Ok(output.to_path_buf());
@@ -350,4 +362,33 @@ fn io_error(action: &'static str, path: &Path, source: io::Error) -> PackageErro
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod platform_path_tests {
+    use super::platform_runtime_entrypoint;
+
+    #[test]
+    fn windows_packages_exe_while_manifest_stays_extension_neutral() {
+        assert_eq!(
+            platform_runtime_entrypoint("bin/employee-monitoring", true),
+            "bin/employee-monitoring.exe"
+        );
+    }
+
+    #[test]
+    fn unix_packages_the_manifest_entrypoint_verbatim() {
+        assert_eq!(
+            platform_runtime_entrypoint("bin/employee-monitoring", false),
+            "bin/employee-monitoring"
+        );
+    }
+
+    #[test]
+    fn windows_preserves_an_explicit_extension() {
+        assert_eq!(
+            platform_runtime_entrypoint("runtime/index.js", true),
+            "runtime/index.js"
+        );
+    }
 }

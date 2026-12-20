@@ -90,6 +90,12 @@ modules/
             └── bin/employee-monitoring
 ```
 
+The manifest and registry keep the extension-neutral base path. On Windows the
+installer stores and the host resolves the executable as
+`bin/employee-monitoring.exe`; other platforms use the base path verbatim.
+This keeps one stable module ID and contract while still following the native
+Windows executable convention.
+
 `current.json` uses `{ "moduleId": "employee-monitoring", "version":
 "0.1.0" }`. `module.json` uses `{ "id": "employee-monitoring", "version":
 "0.1.0" }`. Package signature and inventory-hash verification happens before

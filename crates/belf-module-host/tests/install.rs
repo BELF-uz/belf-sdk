@@ -42,7 +42,7 @@ impl TestInstall {
             .unwrap(),
         )
         .unwrap();
-        fs::write(version.join("bin/employee-monitoring"), b"fixture").unwrap();
+        fs::write(version.join(platform_entrypoint()), b"fixture").unwrap();
 
         Self {
             root,
@@ -93,7 +93,7 @@ fn resolves_the_declared_executable_beneath_the_active_version() {
         resolved.executable(),
         install
             .version_root()
-            .join("bin/employee-monitoring")
+            .join(platform_entrypoint())
             .canonicalize()
             .unwrap()
     );
@@ -192,11 +192,21 @@ fn rejects_a_symlink_that_escapes_the_version_root() {
 #[test]
 fn rejects_a_missing_declared_executable() {
     let install = TestInstall::new();
-    fs::remove_file(install.version_root().join("bin/employee-monitoring")).unwrap();
+    fs::remove_file(install.version_root().join(platform_entrypoint())).unwrap();
 
     assert!(matches!(
         InstalledModule::resolve(&install.root, &install.module),
         Err(InstallError::MissingExecutable(path))
-            if path.ends_with(Path::new("bin/employee-monitoring"))
+            if path.ends_with(Path::new(platform_entrypoint()))
     ));
+}
+
+#[cfg(windows)]
+fn platform_entrypoint() -> &'static str {
+    "bin/employee-monitoring.exe"
+}
+
+#[cfg(not(windows))]
+fn platform_entrypoint() -> &'static str {
+    "bin/employee-monitoring"
 }
