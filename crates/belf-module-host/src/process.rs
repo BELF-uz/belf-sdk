@@ -121,7 +121,7 @@ enum ReaderMessage {
 
 enum WriterRequest {
     Frame {
-        envelope: ProtocolEnvelope,
+        envelope: Box<ProtocolEnvelope>,
         completed: SyncSender<Result<(), FrameError>>,
     },
     Close,
@@ -527,7 +527,7 @@ impl ModuleProcess {
     ) -> Result<(), ModuleHostError> {
         let (completed, completion) = mpsc::sync_channel(1);
         let request = WriterRequest::Frame {
-            envelope,
+            envelope: Box::new(envelope),
             completed,
         };
         let writer = self

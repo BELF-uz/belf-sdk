@@ -73,7 +73,7 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         .collect::<String>();
     entries.insert("SHA256SUMS".to_owned(), checksums.into_bytes());
 
-    let archive = create_archive(&entries)?;
+    let archive = create_archive(&entries, &manifest.runtime.entrypoint)?;
     replace_archive(&archive_path, &archive)?;
     let files = entries
         .iter()
@@ -196,17 +196,24 @@ fn collect_entries(
     Ok(())
 }
 
-fn create_archive(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackageError> {
+fn create_archive(
+    entries: &BTreeMap<String, Vec<u8>>,
+    runtime_entrypoint: &str,
+) -> Result<Vec<u8>, PackageError> {
     let cursor = Cursor::new(Vec::new());
     let mut writer = ZipWriter::new(cursor);
     let timestamp = DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
         .expect("the ZIP epoch is a valid timestamp");
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Stored)
-        .last_modified_time(timestamp)
-        .unix_permissions(0o644);
+        .last_modified_time(timestamp);
     for (path, contents) in entries {
-        writer.start_file(path, options)?;
+        let permissions = if path == runtime_entrypoint {
+            0o755
+        } else {
+            0o644
+        };
+        writer.start_file(path, options.unix_permissions(permissions))?;
         writer
             .write_all(contents)
             .map_err(|source| io_error("write archive entry", Path::new(path), source))?;

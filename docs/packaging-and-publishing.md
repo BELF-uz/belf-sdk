@@ -24,7 +24,8 @@ Reproducibility rules are:
 - entries are sorted lexically;
 - compression is `Stored` to avoid compressor-version variation;
 - every ZIP timestamp is `1980-01-01 00:00:00`;
-- file permissions are fixed to `0644`;
+- file permissions are fixed to `0644`, except the declared native/runtime
+  entrypoint, which is `0755` so extracted Unix modules remain executable;
 - `.git`, `target`, `node_modules`, and build-intermediate `obj` directories are
   excluded;
 - prior `*.belf.zip` files and temporary package files are excluded;
