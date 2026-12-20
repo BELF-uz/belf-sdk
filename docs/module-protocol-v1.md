@@ -10,6 +10,12 @@ The protocol is transport-independent. A host can carry one JSON envelope per
 stdio frame, Windows named-pipe frame, Unix-domain-socket frame, or authenticated
 remote request without changing command and event semantics.
 
+The shipped Rust runtime uses newline-delimited JSON over stdio. Each UTF-8 JSON
+object ends with `\n`; stdout is protocol-only and stderr is diagnostic-only.
+The reader rejects incomplete EOF, invalid UTF-8/JSON, and frames beyond its
+configured byte limit before unbounded allocation. See
+[Native module runtime](native-module-runtime.md).
+
 ## Envelope
 
 ```json
@@ -48,7 +54,7 @@ digits, `_`, `-`, `.`, or `:`. They are identifiers, not display text.
 - A `command` requests one declared operation and requires organization and
   idempotency context.
 - A `result` correlates with a command through host state and returns a declared
-  output type.
+  output type. On stdio it reuses the command `messageId` and `name`.
 - An `event` announces a committed state change. Its payload contains IDs only.
 - An `error` carries a stable module-namespaced error name and structured data.
 - A `health` message supports process readiness and liveness without an
@@ -58,6 +64,11 @@ Transport implementations must authenticate the peer, apply size and timeout
 limits, correlate results to commands, and reject unsolicited messages. Those
 transport mechanics are host responsibilities rather than fields added to the
 v1 contract.
+
+The native host accepts exactly one terminal `result` or `error` for a pending
+command. Duplicate, orphan, mismatched-name, or mismatched-module responses make
+the session unhealthy. Events remain independent and may arrive while a command
+is pending.
 
 Envelope validation and contract validation are separate, mandatory steps.
 `ProtocolEnvelope::validate()` checks only the common envelope invariants.
@@ -187,5 +198,6 @@ does not negotiate a different interpretation of the same fields. A host checks
 module. A future breaking envelope requires a new protocol version and an
 explicit host adapter.
 
-For host implementation details, see [Backend host integration](backend-host.md)
-and [Security model](security.md).
+For host implementation details, see
+[Native module runtime](native-module-runtime.md),
+[Backend host integration](backend-host.md), and [Security model](security.md).

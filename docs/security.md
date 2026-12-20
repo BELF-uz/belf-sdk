@@ -72,6 +72,19 @@ separate process identity or sandbox, explicit file and device access, bounded
 resource use, signed updates, and revocation. Treat screenshots, application
 titles, URLs, keystrokes, and system activity as sensitive personal data.
 
+The Rust native host performs defense-in-depth checks after package activation:
+registry/core/protocol compatibility, pointer and marker identity, canonical
+entrypoint containment, no symlink/traversal, bounded frames and stderr,
+readiness timeout, exact module ID, and one correlated terminal response. A
+command timeout terminates the session so a late result cannot be mistaken for
+a later request. See [Native module runtime](native-module-runtime.md).
+
+Those runtime checks do not authenticate a publisher. The activation layer must
+verify the package signature and inventory before changing the active version
+pointer. Product code must also select a minimal process environment and OS
+sandbox appropriate to each declared capability; the generic runtime cannot
+infer a module's required device or storage permissions.
+
 ## Frontend isolation
 
 First-party modules receive independent lazy-load and error boundaries.

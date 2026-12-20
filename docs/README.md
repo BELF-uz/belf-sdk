@@ -25,10 +25,11 @@ For a BELF host developer:
 
 1. [Architecture](architecture.md)
 2. [Backend host integration](backend-host.md)
-3. [Frontend host integration](frontend-host.md)
-4. [Database and Supabase](database-and-supabase.md)
-5. [Events and jobs](events-and-jobs.md)
-6. [Security model](security.md)
+3. [Native module runtime](native-module-runtime.md)
+4. [Frontend host integration](frontend-host.md)
+5. [Database and Supabase](database-and-supabase.md)
+6. [Events and jobs](events-and-jobs.md)
+7. [Security model](security.md)
 
 For migration work:
 
