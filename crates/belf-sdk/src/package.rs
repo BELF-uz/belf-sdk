@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
@@ -334,11 +334,26 @@ fn safe_archive_path(path: &Path) -> Result<String, PackageError> {
             path: path.display().to_string(),
         });
     }
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| PackageError::UnsafePath {
-            path: path.display().to_string(),
+
+    let components = path
+        .components()
+        .map(|component| match component {
+            Component::Normal(segment) => {
+                segment.to_str().ok_or_else(|| PackageError::UnsafePath {
+                    path: path.display().to_string(),
+                })
+            }
+            _ => Err(PackageError::UnsafePath {
+                path: path.display().to_string(),
+            }),
         })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(join_archive_path(components))
+}
+
+fn join_archive_path<'a>(components: impl IntoIterator<Item = &'a str>) -> String {
+    components.into_iter().collect::<Vec<_>>().join("/")
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf, PackageError> {
@@ -366,7 +381,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod platform_path_tests {
-    use super::platform_runtime_entrypoint;
+    use super::{join_archive_path, platform_runtime_entrypoint};
+
+    #[test]
+    fn archive_paths_join_platform_components_with_zip_separators() {
+        assert_eq!(
+            join_archive_path(["bin", "employee-monitoring.exe"]),
+            "bin/employee-monitoring.exe"
+        );
+    }
 
     #[test]
     fn windows_packages_exe_while_manifest_stays_extension_neutral() {

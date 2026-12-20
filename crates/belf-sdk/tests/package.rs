@@ -188,6 +188,7 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
     assert!(!names.iter().any(|name| name.contains("/bin/Debug/")));
     assert!(!names.iter().any(|name| name.starts_with(".superpowers/")));
     assert!(!names.iter().any(|name| name.starts_with("artifacts/")));
+    assert!(!names.iter().any(|name| name.contains('\\')));
     for index in 0..archive.len() {
         let entry = archive.by_index(index).unwrap();
         let entry_name = entry.name().unwrap().into_owned();
