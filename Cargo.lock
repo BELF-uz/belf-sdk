@@ -100,9 +100,11 @@ name = "belf-module-host"
 version = "0.1.0"
 dependencies = [
  "belf-module-protocol",
+ "libc",
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 

@@ -12,6 +12,8 @@ pub struct RuntimeRegistry {
     pub schema_version: u32,
     pub generator_version: String,
     pub modules: Vec<RuntimeModule>,
+    #[serde(default, skip)]
+    pub unavailable: Vec<UnavailableModule>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -51,6 +53,22 @@ pub struct ClientRequirements {
     pub capabilities: Vec<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnavailableModule {
+    pub id: String,
+    pub version: String,
+    pub reason: UnavailableReason,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UnavailableReason {
+    UnsupportedProtocol(u32),
+    IncompatibleCore {
+        requirement: String,
+        actual: Version,
+    },
+}
+
 impl RuntimeRegistry {
     pub fn load(path: &Path, core_version: &Version) -> Result<Self, RegistryError> {
         let bytes = fs::read(path).map_err(|source| RegistryError::Read {
@@ -72,7 +90,7 @@ impl RuntimeRegistry {
         Ok(registry)
     }
 
-    fn validate(&self, core_version: &Version) -> Result<(), RegistryError> {
+    fn validate(&mut self, core_version: &Version) -> Result<(), RegistryError> {
         if self.schema_version != 1 {
             return Err(RegistryError::UnsupportedSchema(self.schema_version));
         }
@@ -102,26 +120,13 @@ impl RuntimeRegistry {
                 version: module.version.clone(),
                 source,
             })?;
-            if module.compatibility.protocol != 1 {
-                return Err(RegistryError::UnsupportedProtocol {
-                    module_id: module.id.clone(),
-                    protocol: module.compatibility.protocol,
-                });
-            }
-            let requirement = VersionReq::parse(&module.compatibility.core).map_err(|source| {
+            VersionReq::parse(&module.compatibility.core).map_err(|source| {
                 RegistryError::InvalidCoreRequirement {
                     module_id: module.id.clone(),
                     requirement: module.compatibility.core.clone(),
                     source,
                 }
             })?;
-            if !requirement.matches(core_version) {
-                return Err(RegistryError::IncompatibleCore {
-                    module_id: module.id.clone(),
-                    requirement: module.compatibility.core.clone(),
-                    actual: core_version.clone(),
-                });
-            }
             for (field, value) in [
                 ("manifest", module.manifest.as_path()),
                 ("contract", module.contract.as_path()),
@@ -145,6 +150,34 @@ impl RuntimeRegistry {
                 })?;
             }
         }
+
+        let mut available = Vec::with_capacity(self.modules.len());
+        let mut unavailable = Vec::new();
+        for module in self.modules.drain(..) {
+            let reason = if module.compatibility.protocol != 1 {
+                Some(UnavailableReason::UnsupportedProtocol(
+                    module.compatibility.protocol,
+                ))
+            } else {
+                let requirement = VersionReq::parse(&module.compatibility.core)
+                    .expect("core requirement was validated in the first pass");
+                (!requirement.matches(core_version)).then(|| UnavailableReason::IncompatibleCore {
+                    requirement: module.compatibility.core.clone(),
+                    actual: core_version.clone(),
+                })
+            };
+            if let Some(reason) = reason {
+                unavailable.push(UnavailableModule {
+                    id: module.id,
+                    version: module.version,
+                    reason,
+                });
+            } else {
+                available.push(module);
+            }
+        }
+        self.modules = available;
+        self.unavailable = unavailable;
         Ok(())
     }
 }
@@ -194,20 +227,12 @@ pub enum RegistryError {
         #[source]
         source: semver::Error,
     },
-    #[error("module `{module_id}` requires unsupported protocol {protocol}")]
-    UnsupportedProtocol { module_id: String, protocol: u32 },
     #[error("module `{module_id}` has invalid core requirement `{requirement}`: {source}")]
     InvalidCoreRequirement {
         module_id: String,
         requirement: String,
         #[source]
         source: semver::Error,
-    },
-    #[error("module `{module_id}` requires core `{requirement}`, current core is {actual}")]
-    IncompatibleCore {
-        module_id: String,
-        requirement: String,
-        actual: Version,
     },
     #[error("module `{module_id}` has unsafe `{field}` path `{path}`")]
     UnsafeRegistryPath {

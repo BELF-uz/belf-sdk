@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use belf_module_host::{RegistryError, RuntimeRegistry};
+use belf_module_host::{RegistryError, RuntimeRegistry, UnavailableReason};
 use semver::Version;
 use serde_json::{Value, json};
 
@@ -101,7 +101,7 @@ fn loads_a_sorted_compatible_native_registry() {
 }
 
 #[test]
-fn rejects_unsupported_schema_protocol_and_core_versions() {
+fn rejects_an_unsupported_registry_schema() {
     let temp = TestDirectory::new("compatibility");
 
     let mut unsupported_schema = registry(vec![]);
@@ -109,33 +109,38 @@ fn rejects_unsupported_schema_protocol_and_core_versions() {
     let error =
         RuntimeRegistry::load(&temp.registry(&unsupported_schema), &current_core()).unwrap_err();
     assert!(matches!(error, RegistryError::UnsupportedSchema(2)));
+}
 
-    let error = RuntimeRegistry::load(
-        &temp.registry(&registry(vec![module(
-            "employee-monitoring",
-            ">=1.0.0, <2.0.0",
-            2,
-        )])),
+#[test]
+fn isolates_incompatible_modules_without_hiding_compatible_ones() {
+    let temp = TestDirectory::new("per-module-compatibility");
+    let loaded = RuntimeRegistry::load(
+        &temp.registry(&registry(vec![
+            module("calendar", ">=1.0.0, <2.0.0", 1),
+            module("employee-monitoring", ">=1.0.0, <2.0.0", 2),
+            module("zeta-monitoring", ">=2.0.0", 1),
+        ])),
         &current_core(),
     )
-    .unwrap_err();
+    .unwrap();
+
+    assert_eq!(
+        loaded
+            .modules
+            .iter()
+            .map(|module| module.id.as_str())
+            .collect::<Vec<_>>(),
+        ["calendar"]
+    );
+    assert_eq!(loaded.unavailable.len(), 2);
     assert!(matches!(
-        error,
-        RegistryError::UnsupportedProtocol {
-            module_id,
-            protocol: 2
-        } if module_id == "employee-monitoring"
+        &loaded.unavailable[0].reason,
+        UnavailableReason::UnsupportedProtocol(2)
     ));
-
-    let error = RuntimeRegistry::load(
-        &temp.registry(&registry(vec![module("employee-monitoring", ">=2.0.0", 1)])),
-        &current_core(),
-    )
-    .unwrap_err();
     assert!(matches!(
-        error,
-        RegistryError::IncompatibleCore { module_id, .. }
-            if module_id == "employee-monitoring"
+        &loaded.unavailable[1].reason,
+        UnavailableReason::IncompatibleCore { requirement, .. }
+            if requirement == ">=2.0.0"
     ));
 }
 

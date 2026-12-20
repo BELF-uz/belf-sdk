@@ -4,6 +4,8 @@ use std::time::Duration;
 use belf_module_protocol::{FrameError, ProtocolViolation};
 use thiserror::Error;
 
+use crate::InstallError;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimeoutPhase {
     Startup,
@@ -12,6 +14,10 @@ pub enum TimeoutPhase {
 
 #[derive(Debug, Error)]
 pub enum ModuleHostError {
+    #[error("installed module validation failed: {0}")]
+    Install(#[from] InstallError),
+    #[error("invalid module host limits: {0}")]
+    InvalidLimits(&'static str),
     #[error("failed to start native module `{path}`: {source}")]
     Spawn {
         path: PathBuf,
@@ -38,10 +44,19 @@ pub enum ModuleHostError {
     UnexpectedResponse { expected: String, actual: String },
     #[error("module response name `{actual}` did not match pending command `{expected}`")]
     UnexpectedResponseName { expected: String, actual: String },
+    #[error("module response organization {actual:?} did not match pending command {expected:?}")]
+    UnexpectedOrganization {
+        expected: Option<String>,
+        actual: Option<String>,
+    },
     #[error("module emitted duplicate terminal response for `{0}`")]
     DuplicateResponse(String),
     #[error("module emitted terminal response `{0}` without a pending command")]
     OrphanResponse(String),
+    #[error("module protocol queue exceeded its configured bound")]
+    QueueOverflow,
+    #[error("module stdin writer is unavailable")]
+    WriterUnavailable,
     #[error("module {phase:?} timed out after {timeout:?}")]
     Timeout {
         phase: TimeoutPhase,

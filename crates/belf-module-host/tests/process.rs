@@ -5,8 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use belf_module_host::{
-    HealthState, HostLimits, InstalledModule, ModuleHostError, ModuleProcess, ShutdownOutcome,
-    TimeoutPhase,
+    HealthState, HostLimits, InstallError, InstalledModule, ModuleHostError, ModuleProcess,
+    RuntimeCompatibility, RuntimeDescriptor, RuntimeModule, ShutdownOutcome, TimeoutPhase,
 };
 use belf_module_protocol::{MessageKind, ProtocolEnvelope};
 use serde_json::json;
@@ -15,6 +15,7 @@ static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
 struct Fixture {
     root: PathBuf,
+    descriptor: RuntimeModule,
 }
 
 impl Fixture {
@@ -25,18 +26,81 @@ impl Fixture {
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("fixture-mode"), mode).unwrap();
-        Self { root }
+        let executable_name = if cfg!(windows) {
+            "employee-monitoring.exe"
+        } else {
+            "employee-monitoring"
+        };
+        let version_root = root.join("employee-monitoring/versions/0.1.0");
+        fs::create_dir_all(version_root.join("bin")).unwrap();
+        fs::write(
+            root.join("employee-monitoring/current.json"),
+            br#"{"moduleId":"employee-monitoring","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            version_root.join("module.json"),
+            br#"{"id":"employee-monitoring","version":"0.1.0"}"#,
+        )
+        .unwrap();
+        fs::write(version_root.join("fixture-mode"), mode).unwrap();
+        fs::copy(
+            env!("CARGO_BIN_EXE_belf-module-fixture"),
+            version_root.join("bin").join(executable_name),
+        )
+        .unwrap();
+        Self {
+            root,
+            descriptor: RuntimeModule {
+                id: "employee-monitoring".to_owned(),
+                version: "0.1.0".to_owned(),
+                directory: "employee-monitoring".to_owned(),
+                manifest: PathBuf::from("belf.module.yaml"),
+                contract: PathBuf::from("contracts/module.contract.json"),
+                compatibility: RuntimeCompatibility {
+                    core: ">=1.0.0, <2.0.0".to_owned(),
+                    protocol: 1,
+                },
+                runtime: RuntimeDescriptor {
+                    kind: "native".to_owned(),
+                    language: "csharp".to_owned(),
+                    entrypoint: PathBuf::from("bin").join(executable_name),
+                },
+                client_requirements: None,
+            },
+        }
     }
 
     fn module(&self) -> InstalledModule {
-        InstalledModule {
-            module_id: "employee-monitoring".to_owned(),
-            version: "0.1.0".to_owned(),
-            version_root: self.root.clone(),
-            executable: PathBuf::from(env!("CARGO_BIN_EXE_belf-module-fixture")),
-        }
+        InstalledModule::resolve(&self.root, &self.descriptor).unwrap()
+    }
+
+    fn module_root(&self) -> PathBuf {
+        self.root.join("employee-monitoring")
+    }
+
+    fn version_root(&self) -> PathBuf {
+        self.module_root().join("versions/0.1.0")
+    }
+
+    fn disable(&self) {
+        fs::write(self.module_root().join("disabled.json"), b"{}").unwrap();
+    }
+
+    fn replace_executable(&self) {
+        fs::write(
+            self.version_root()
+                .join(&self.descriptor.runtime.entrypoint),
+            b"tampered executable",
+        )
+        .unwrap();
+    }
+
+    fn command_count(&self) -> usize {
+        fs::read_to_string(self.version_root().join("command-count"))
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0)
     }
 }
 
@@ -53,6 +117,10 @@ fn limits() -> HostLimits {
         command_timeout: Duration::from_millis(150),
         shutdown_timeout: Duration::from_millis(150),
         max_stderr_bytes: 128,
+        max_pending_frames: 16,
+        max_queued_events: 16,
+        max_tracked_ids: 64,
+        max_frames_per_poll: 16,
     }
 }
 
@@ -191,4 +259,185 @@ fn distinguishes_graceful_and_forced_shutdown() {
     let forced_fixture = Fixture::new("force-shutdown");
     let mut forced = ModuleProcess::spawn(forced_fixture.module(), limits()).unwrap();
     assert_eq!(forced.shutdown().unwrap(), ShutdownOutcome::Forced);
+}
+
+#[test]
+fn command_timeout_includes_a_blocked_stdin_write() {
+    let fixture = Fixture::new("stalled-stdin");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut request = command("msg_blocked_write");
+    request.payload = json!({ "content": "x".repeat(900 * 1024) });
+    let started = Instant::now();
+
+    let error = process.invoke(request).unwrap_err();
+
+    assert!(matches!(
+        error,
+        ModuleHostError::Timeout {
+            phase: TimeoutPhase::Command,
+            ..
+        }
+    ));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_stdout_with_a_live_process_never_blocks_cleanup() {
+    let fixture = Fixture::new("close-stdout");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let started = Instant::now();
+
+    let error = process.invoke(command("msg_closed_stdout")).unwrap_err();
+
+    assert!(matches!(error, ModuleHostError::Exited { .. }));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn inherited_protocol_pipes_do_not_make_cleanup_unbounded() {
+    let fixture = Fixture::new("inherited-pipes");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let started = Instant::now();
+
+    let _ = process.invoke(command("msg_inherited_pipes")).unwrap_err();
+
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn fatal_peer_identity_error_terminates_the_session() {
+    let fixture = Fixture::new("wrong-module-result");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+
+    let error = process.invoke(command("msg_wrong_module")).unwrap_err();
+
+    assert!(
+        matches!(error, ModuleHostError::WrongModule { .. }),
+        "unexpected error: {error:?}"
+    );
+    assert_eq!(process.health().state, HealthState::Unhealthy);
+    assert_eq!(process.shutdown().unwrap(), ShutdownOutcome::Graceful);
+}
+
+#[test]
+fn rejects_an_idle_response_before_writing_the_next_command() {
+    let fixture = Fixture::new("orphan");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    thread::sleep(Duration::from_millis(30));
+
+    let error = process.invoke(command("future")).unwrap_err();
+
+    assert!(matches!(
+        error,
+        ModuleHostError::OrphanResponse(message_id) if message_id == "future"
+    ));
+    assert_eq!(fixture.command_count(), 0);
+}
+
+#[test]
+fn rejects_a_result_for_another_organization() {
+    let fixture = Fixture::new("wrong-organization");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+
+    let error = process.invoke(command("msg_wrong_org")).unwrap_err();
+
+    assert!(matches!(
+        error,
+        ModuleHostError::UnexpectedOrganization { expected, actual }
+            if expected.as_deref() == Some("org_123") && actual.as_deref() == Some("org_other")
+    ));
+    assert_eq!(process.health().state, HealthState::Unhealthy);
+}
+
+#[test]
+fn rejects_a_queued_duplicate_before_writing_another_command() {
+    let fixture = Fixture::new("duplicate");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    process
+        .invoke(command("msg_duplicate_before_next"))
+        .unwrap();
+    thread::sleep(Duration::from_millis(30));
+
+    let error = process.invoke(command("msg_second")).unwrap_err();
+
+    assert!(matches!(
+        error,
+        ModuleHostError::DuplicateResponse(message_id)
+            if message_id == "msg_duplicate_before_next"
+    ));
+    assert_eq!(fixture.command_count(), 1);
+}
+
+#[test]
+fn deduplicates_events_by_message_and_idempotency_id() {
+    let fixture = Fixture::new("event");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    process.invoke(command("msg_event_one")).unwrap();
+    process.invoke(command("msg_event_two")).unwrap();
+
+    let events = process.events().unwrap();
+
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].message_id, "event_1");
+}
+
+#[test]
+fn accepted_events_remain_drainable_after_process_exit() {
+    let fixture = Fixture::new("event-then-exit");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let error = process.invoke(command("msg_event_exit")).unwrap_err();
+    assert!(matches!(error, ModuleHostError::Exited { code: Some(19) }));
+
+    let events = process.events().unwrap();
+
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].message_id, "event_1");
+}
+
+#[test]
+fn bounds_frames_queued_by_a_noisy_module() {
+    let fixture = Fixture::new("flood");
+    let mut constrained = limits();
+    constrained.max_pending_frames = 2;
+    constrained.max_queued_events = 2;
+    constrained.max_frames_per_poll = 2;
+    let mut process = ModuleProcess::spawn(fixture.module(), constrained).unwrap();
+    thread::sleep(Duration::from_millis(50));
+
+    let error = process.events().unwrap_err();
+
+    assert!(matches!(error, ModuleHostError::QueueOverflow));
+    assert_eq!(process.health().state, HealthState::Unhealthy);
+}
+
+#[test]
+fn rechecks_disablement_and_executable_identity_at_launch() {
+    let disabled_fixture = Fixture::new("normal");
+    let disabled = disabled_fixture.module();
+    disabled_fixture.disable();
+    assert!(matches!(
+        ModuleProcess::spawn(disabled, limits()),
+        Err(ModuleHostError::Install(InstallError::Disabled(id)))
+            if id == "employee-monitoring"
+    ));
+
+    let replaced_fixture = Fixture::new("normal");
+    let replaced = replaced_fixture.module();
+    replaced_fixture.replace_executable();
+    assert!(matches!(
+        ModuleProcess::spawn(replaced, limits()),
+        Err(ModuleHostError::Install(InstallError::ExecutableChanged(_)))
+    ));
+}
+
+#[test]
+fn rejects_deadline_values_that_would_overflow_instant() {
+    let fixture = Fixture::new("normal");
+    let mut invalid = limits();
+    invalid.startup_timeout = Duration::MAX;
+
+    let error = ModuleProcess::spawn(fixture.module(), invalid).unwrap_err();
+
+    assert!(matches!(error, ModuleHostError::InvalidLimits(_)));
 }

@@ -12,5 +12,5 @@ pub use process::{
 };
 pub use registry::{
     ClientRequirements, RegistryError, RuntimeCompatibility, RuntimeDescriptor, RuntimeModule,
-    RuntimeRegistry,
+    RuntimeRegistry, UnavailableModule, UnavailableReason,
 };

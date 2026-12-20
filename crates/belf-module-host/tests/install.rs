@@ -87,10 +87,10 @@ fn resolves_the_declared_executable_beneath_the_active_version() {
 
     let resolved = InstalledModule::resolve(&install.root, &install.module).unwrap();
 
-    assert_eq!(resolved.module_id, "employee-monitoring");
-    assert_eq!(resolved.version, "0.1.0");
+    assert_eq!(resolved.module_id(), "employee-monitoring");
+    assert_eq!(resolved.version(), "0.1.0");
     assert_eq!(
-        resolved.executable,
+        resolved.executable(),
         install
             .version_root()
             .join("bin/employee-monitoring")

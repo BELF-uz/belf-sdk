@@ -104,3 +104,21 @@ fn rejects_invalid_timestamp_and_wrong_name_prefix() {
     );
     assert!(violations.iter().any(|violation| violation.path == "name"));
 }
+
+#[test]
+fn omits_absent_optional_fields_and_rejects_explicit_null() {
+    let mut envelope = valid_envelope();
+    envelope.kind = MessageKind::Health;
+    envelope.name = "ready".to_owned();
+    envelope.organization_id = None;
+    envelope.idempotency_key = None;
+
+    let encoded = serde_json::to_value(&envelope).unwrap();
+    let object = encoded.as_object().unwrap();
+    assert!(!object.contains_key("organizationId"));
+    assert!(!object.contains_key("idempotencyKey"));
+
+    let mut with_null = encoded;
+    with_null["organizationId"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ProtocolEnvelope>(with_null).is_err());
+}

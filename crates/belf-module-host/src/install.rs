@@ -1,19 +1,24 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::RuntimeModule;
 use crate::registry::is_safe_relative_path;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct InstalledModule {
-    pub module_id: String,
-    pub version: String,
-    pub version_root: PathBuf,
-    pub executable: PathBuf,
+    modules_root: PathBuf,
+    descriptor: RuntimeModule,
+    module_id: String,
+    version: String,
+    version_root: PathBuf,
+    executable: PathBuf,
+    executable_sha256: [u8; 32],
 }
 
 #[derive(Deserialize)]
@@ -109,13 +114,61 @@ impl InstalledModule {
             return Err(InstallError::PathEscape(executable));
         }
 
+        let executable_sha256 = hash_file(&executable)?;
         Ok(Self {
+            modules_root: canonical_root,
+            descriptor: module.clone(),
             module_id: module.id.clone(),
             version: module.version.clone(),
             version_root,
             executable,
+            executable_sha256,
         })
     }
+
+    pub fn module_id(&self) -> &str {
+        &self.module_id
+    }
+
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub fn version_root(&self) -> &Path {
+        &self.version_root
+    }
+
+    pub fn executable(&self) -> &Path {
+        &self.executable
+    }
+
+    pub(crate) fn revalidate_for_launch(&self) -> Result<Self, InstallError> {
+        let current = Self::resolve(&self.modules_root, &self.descriptor)?;
+        if current.executable_sha256 != self.executable_sha256 {
+            return Err(InstallError::ExecutableChanged(current.executable));
+        }
+        Ok(current)
+    }
+}
+
+fn hash_file(path: &Path) -> Result<[u8; 32], InstallError> {
+    let mut file = File::open(path).map_err(|source| InstallError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|source| InstallError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(digest.finalize().into())
 }
 
 fn reject_symlinks(root: &Path, relative: &Path) -> Result<(), InstallError> {
@@ -233,6 +286,8 @@ pub enum InstallError {
     MissingFile(PathBuf),
     #[error("declared module executable is missing: `{0}`")]
     MissingExecutable(PathBuf),
+    #[error("declared module executable changed after installation validation: `{0}`")]
+    ExecutableChanged(PathBuf),
     #[error("failed to access installed module path `{path}`: {source}")]
     Io {
         path: PathBuf,
