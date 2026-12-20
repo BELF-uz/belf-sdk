@@ -17,16 +17,20 @@ creates `artifacts/calendar-1.2.0.belf.zip`.
 Reproducibility rules are:
 
 - strict `belf module check` succeeds first;
-- the declared runtime entrypoint exists as a regular file;
+- the declared runtime entrypoint exists as a regular file (an
+  extension-neutral native entrypoint resolves to the same path with `.exe`
+  on Windows);
 - files are addressed by safe UTF-8 paths relative to the module root;
 - portable paths reject backslashes, drive prefixes, control characters,
   traversal components, platform-reserved names, and case-folded collisions;
 - entries are sorted lexically;
 - compression is `Stored` to avoid compressor-version variation;
 - every ZIP timestamp is `1980-01-01 00:00:00`;
-- file permissions are fixed to `0644`;
-- `.git`, `target`, `node_modules`, and build-intermediate `obj` directories are
-  excluded;
+- file permissions are fixed to `0644`, except the declared native/runtime
+  entrypoint, which is `0755` so extracted Unix modules remain executable;
+- `.git`, `.superpowers`, `artifacts`, `target`, `node_modules`,
+  build-intermediate `obj`, and nested .NET `bin` directories are excluded; a
+  root `bin/` remains eligible for a declared native runtime;
 - prior `*.belf.zip` files and temporary package files are excluded;
 - symlinks and non-regular entries are rejected;
 - `SHA256SUMS` is generated from all other included files.

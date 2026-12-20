@@ -9,6 +9,7 @@ fn valid_envelope() -> ProtocolEnvelope {
         message_id: "msg_01JFM5QK9K7CX4S9KZ6F8X1W9A".to_owned(),
         module_id: "calendar".to_owned(),
         organization_id: Some("org_01JFM5R25R6G4Y8CJ0M2BXD11K".to_owned()),
+        device_id: Some("device_01JFM5R25R6G4Y8CJ0M2BXD11K".to_owned()),
         kind: MessageKind::Event,
         name: "calendar.event-created".to_owned(),
         timestamp: "2026-12-19T10:15:30Z".to_owned(),

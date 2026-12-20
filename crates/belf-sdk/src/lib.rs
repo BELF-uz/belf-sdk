@@ -16,6 +16,10 @@ mod schema_validation;
 mod templates;
 pub mod validation;
 
+pub use belf_module_protocol::{
+    FrameError, FrameReader, ProtocolEnvelope as RuntimeProtocolEnvelope, ProtocolViolation,
+    write_frame,
+};
 pub use contract::{
     CommandContract, ContractEvent, ContractField, ContractLoadError, ContractType, ModuleContract,
     TypeDefinition,

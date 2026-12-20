@@ -31,10 +31,12 @@ LifecycleExtension
   deletePersonalData(subjectId)
 ```
 
-These are conceptual host contracts; the SDK currently generates the JSON
-registry and language contract bindings, not a concrete C# or Rust host
-framework. Keep these interfaces under a host namespace such as
-`core/extensions` so core application services do not import module classes.
+These are conceptual application-host contracts. The SDK now ships generic Rust
+`belf-module-protocol` and `belf-module-host` crates for registry validation and
+native process supervision, but it does not choose a web framework, dependency
+injection container, authorization service, scheduler, or database adapter.
+Keep those product interfaces under a host namespace such as `core/extensions`
+so core application services do not import module classes.
 
 ## Registry boot sequence
 
@@ -112,8 +114,9 @@ measurements justify the tighter coupling.
 
 For `runtime.kind: native`, the host should:
 
-- start an exact packaged executable or DLL with a minimal environment;
-- create a private stdio, named-pipe, or Unix-socket channel;
+- resolve the exact packaged executable beneath the active version directory;
+- reject disabled, mismatched, missing, traversing, or symlinked installations;
+- create private piped stdio and start the executable with `--stdio`;
 - authenticate or bind the channel to the spawned process;
 - enforce message size, rate, timeout, and concurrency limits;
 - require health readiness before dispatch;
@@ -123,6 +126,13 @@ For `runtime.kind: native`, the host should:
 
 A process receives organization-scoped commands, never raw database credentials
 unless its reviewed capability explicitly requires them.
+
+`belf-module-host` implements identity/path checks, bounded framing, health,
+serial command/result correlation, event queueing, stderr capture, timeout, and
+shutdown. Product code remains responsible for authorization, package signature
+verification, restart backoff/circuit breaking, OS sandbox policy, resource
+quotas, and capability revocation. The exact lifecycle is documented in
+[Native module runtime](native-module-runtime.md).
 
 ## Events, jobs, and transactions
 

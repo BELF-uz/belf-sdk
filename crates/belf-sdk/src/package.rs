@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
@@ -39,15 +39,19 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         return Err(invalid_module(validation));
     }
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml"))?;
-    let runtime_relative = Path::new(&manifest.runtime.entrypoint);
+    let runtime_entrypoint = platform_runtime_entrypoint(
+        &manifest.runtime.entrypoint,
+        cfg!(windows) && manifest.runtime.kind == "native",
+    );
+    let runtime_relative = Path::new(&runtime_entrypoint);
     ensure_within(&root, runtime_relative).map_err(|_| PackageError::UnsafePath {
-        path: manifest.runtime.entrypoint.clone(),
+        path: runtime_entrypoint.clone(),
     })?;
     match fs::symlink_metadata(root.join(runtime_relative)) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
         _ => {
             return Err(PackageError::MissingRuntimeArtifact {
-                path: manifest.runtime.entrypoint,
+                path: runtime_entrypoint,
             });
         }
     }
@@ -73,7 +77,7 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         .collect::<String>();
     entries.insert("SHA256SUMS".to_owned(), checksums.into_bytes());
 
-    let archive = create_archive(&entries)?;
+    let archive = create_archive(&entries, &runtime_entrypoint)?;
     replace_archive(&archive_path, &archive)?;
     let files = entries
         .iter()
@@ -170,10 +174,15 @@ fn collect_entries(
             return Err(PackageError::Symlink { path: display });
         }
         if file_type.is_dir() {
-            if matches!(
-                entry.file_name().to_string_lossy().as_ref(),
-                ".git" | "target" | "node_modules" | "obj"
-            ) {
+            let directory_name = entry.file_name();
+            let directory_name = directory_name.to_string_lossy();
+            let nested_dotnet_output = directory_name == "bin" && current != root;
+            if nested_dotnet_output
+                || matches!(
+                    directory_name.as_ref(),
+                    ".git" | ".superpowers" | "artifacts" | "target" | "node_modules" | "obj"
+                )
+            {
                 continue;
             }
             collect_entries(root, &path, archive_path, entries)?;
@@ -196,17 +205,24 @@ fn collect_entries(
     Ok(())
 }
 
-fn create_archive(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackageError> {
+fn create_archive(
+    entries: &BTreeMap<String, Vec<u8>>,
+    runtime_entrypoint: &str,
+) -> Result<Vec<u8>, PackageError> {
     let cursor = Cursor::new(Vec::new());
     let mut writer = ZipWriter::new(cursor);
     let timestamp = DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
         .expect("the ZIP epoch is a valid timestamp");
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Stored)
-        .last_modified_time(timestamp)
-        .unix_permissions(0o644);
+        .last_modified_time(timestamp);
     for (path, contents) in entries {
-        writer.start_file(path, options)?;
+        let permissions = if path == runtime_entrypoint {
+            0o755
+        } else {
+            0o644
+        };
+        writer.start_file(path, options.unix_permissions(permissions))?;
         writer
             .write_all(contents)
             .map_err(|source| io_error("write archive entry", Path::new(path), source))?;
@@ -286,6 +302,14 @@ fn replace_archive(path: &Path, contents: &[u8]) -> Result<(), PackageError> {
     Ok(())
 }
 
+fn platform_runtime_entrypoint(entrypoint: &str, windows: bool) -> String {
+    if windows && Path::new(entrypoint).extension().is_none() {
+        format!("{entrypoint}.exe")
+    } else {
+        entrypoint.to_owned()
+    }
+}
+
 fn resolve_output(root: &Path, output: &Path) -> Result<PathBuf, PackageError> {
     if output.is_absolute() {
         return Ok(output.to_path_buf());
@@ -310,11 +334,26 @@ fn safe_archive_path(path: &Path) -> Result<String, PackageError> {
             path: path.display().to_string(),
         });
     }
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| PackageError::UnsafePath {
-            path: path.display().to_string(),
+
+    let components = path
+        .components()
+        .map(|component| match component {
+            Component::Normal(segment) => {
+                segment.to_str().ok_or_else(|| PackageError::UnsafePath {
+                    path: path.display().to_string(),
+                })
+            }
+            _ => Err(PackageError::UnsafePath {
+                path: path.display().to_string(),
+            }),
         })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(join_archive_path(components))
+}
+
+fn join_archive_path<'a>(components: impl IntoIterator<Item = &'a str>) -> String {
+    components.into_iter().collect::<Vec<_>>().join("/")
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf, PackageError> {
@@ -338,4 +377,41 @@ fn io_error(action: &'static str, path: &Path, source: io::Error) -> PackageErro
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod platform_path_tests {
+    use super::{join_archive_path, platform_runtime_entrypoint};
+
+    #[test]
+    fn archive_paths_join_platform_components_with_zip_separators() {
+        assert_eq!(
+            join_archive_path(["bin", "employee-monitoring.exe"]),
+            "bin/employee-monitoring.exe"
+        );
+    }
+
+    #[test]
+    fn windows_packages_exe_while_manifest_stays_extension_neutral() {
+        assert_eq!(
+            platform_runtime_entrypoint("bin/employee-monitoring", true),
+            "bin/employee-monitoring.exe"
+        );
+    }
+
+    #[test]
+    fn unix_packages_the_manifest_entrypoint_verbatim() {
+        assert_eq!(
+            platform_runtime_entrypoint("bin/employee-monitoring", false),
+            "bin/employee-monitoring"
+        );
+    }
+
+    #[test]
+    fn windows_preserves_an_explicit_extension() {
+        assert_eq!(
+            platform_runtime_entrypoint("runtime/index.js", true),
+            "runtime/index.js"
+        );
+    }
 }
