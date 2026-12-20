@@ -10,6 +10,10 @@ description = "Runtime registry and native process host for BELF modules"
 name = "belf_module_host"
 path = "src/lib.rs"
 
+[[bin]]
+name = "belf-module-fixture"
+path = "src/bin/belf-module-fixture.rs"
+
 [dependencies]
 belf-module-protocol = { path = "../belf-module-protocol" }
 semver.workspace = true
