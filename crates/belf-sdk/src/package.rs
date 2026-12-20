@@ -170,10 +170,15 @@ fn collect_entries(
             return Err(PackageError::Symlink { path: display });
         }
         if file_type.is_dir() {
-            if matches!(
-                entry.file_name().to_string_lossy().as_ref(),
-                ".git" | "target" | "node_modules" | "obj"
-            ) {
+            let directory_name = entry.file_name();
+            let directory_name = directory_name.to_string_lossy();
+            let nested_dotnet_output = directory_name == "bin" && current != root;
+            if nested_dotnet_output
+                || matches!(
+                    directory_name.as_ref(),
+                    ".git" | ".superpowers" | "artifacts" | "target" | "node_modules" | "obj"
+                )
+            {
                 continue;
             }
             collect_entries(root, &path, archive_path, entries)?;

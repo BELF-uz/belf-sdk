@@ -26,8 +26,9 @@ Reproducibility rules are:
 - every ZIP timestamp is `1980-01-01 00:00:00`;
 - file permissions are fixed to `0644`, except the declared native/runtime
   entrypoint, which is `0755` so extracted Unix modules remain executable;
-- `.git`, `target`, `node_modules`, and build-intermediate `obj` directories are
-  excluded;
+- `.git`, `.superpowers`, `artifacts`, `target`, `node_modules`,
+  build-intermediate `obj`, and nested .NET `bin` directories are excluded; a
+  root `bin/` remains eligible for a declared native runtime;
 - prior `*.belf.zip` files and temporary package files are excluded;
 - symlinks and non-regular entries are rejected;
 - `SHA256SUMS` is generated from all other included files.

@@ -142,6 +142,16 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml")).unwrap();
     fs::create_dir_all(root.join("obj")).unwrap();
     fs::write(root.join("obj/restore-cache.json"), "machine-local").unwrap();
+    fs::create_dir_all(root.join("src/example/bin/Debug")).unwrap();
+    fs::write(
+        root.join("src/example/bin/Debug/example.runtimeconfig.json"),
+        "machine-local",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join(".superpowers/ledger")).unwrap();
+    fs::write(root.join(".superpowers/ledger/progress.md"), "local").unwrap();
+    fs::create_dir_all(root.join("artifacts/old-rid")).unwrap();
+    fs::write(root.join("artifacts/old-rid/archive.sha256"), "local").unwrap();
 
     let result = package_module(&root, &temp.0.join("out")).unwrap();
     let file = fs::File::open(&result.archive_path).unwrap();
@@ -175,6 +185,9 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
         );
     }
     assert!(!names.iter().any(|name| name.starts_with("obj/")));
+    assert!(!names.iter().any(|name| name.contains("/bin/Debug/")));
+    assert!(!names.iter().any(|name| name.starts_with(".superpowers/")));
+    assert!(!names.iter().any(|name| name.starts_with("artifacts/")));
     for index in 0..archive.len() {
         let entry = archive.by_index(index).unwrap();
         let entry_name = entry.name().unwrap().into_owned();
