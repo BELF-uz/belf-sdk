@@ -4,17 +4,9 @@ use serde_json::Value;
 
 use crate::{ContractField, ContractType, ModuleContract, ModuleId, ValidationReport};
 
-pub const PROTOCOL_SCHEMA: &str = include_str!("../../../protocol/module-protocol-v1.schema.json");
+pub use belf_module_protocol::MessageKind;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MessageKind {
-    Command,
-    Result,
-    Event,
-    Error,
-    Health,
-}
+pub const PROTOCOL_SCHEMA: &str = include_str!("../../../protocol/module-protocol-v1.schema.json");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -183,6 +175,38 @@ impl ProtocolEnvelope {
             validate_named_payload(contract, type_name, &self.payload, "payload", &mut report);
         }
         report
+    }
+}
+
+impl From<&ProtocolEnvelope> for belf_module_protocol::ProtocolEnvelope {
+    fn from(envelope: &ProtocolEnvelope) -> Self {
+        Self {
+            protocol_version: envelope.protocol_version,
+            message_id: envelope.message_id.clone(),
+            module_id: envelope.module_id.clone(),
+            organization_id: envelope.organization_id.clone(),
+            kind: envelope.kind,
+            name: envelope.name.clone(),
+            timestamp: envelope.timestamp.clone(),
+            idempotency_key: envelope.idempotency_key.clone(),
+            payload: envelope.payload.clone(),
+        }
+    }
+}
+
+impl From<belf_module_protocol::ProtocolEnvelope> for ProtocolEnvelope {
+    fn from(envelope: belf_module_protocol::ProtocolEnvelope) -> Self {
+        Self {
+            protocol_version: envelope.protocol_version,
+            message_id: envelope.message_id,
+            module_id: envelope.module_id,
+            organization_id: envelope.organization_id,
+            kind: envelope.kind,
+            name: envelope.name,
+            timestamp: envelope.timestamp,
+            idempotency_key: envelope.idempotency_key,
+            payload: envelope.payload,
+        }
     }
 }
 

@@ -1,0 +1,17 @@
+[package]
+name = "belf-module-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Runtime wire types and bounded framing for BELF Module Protocol v1"
+
+[lib]
+name = "belf_module_protocol"
+path = "src/lib.rs"
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
