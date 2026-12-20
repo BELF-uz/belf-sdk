@@ -15,6 +15,7 @@ pub struct ProtocolEnvelope {
     pub message_id: String,
     pub module_id: String,
     pub organization_id: Option<String>,
+    pub device_id: Option<String>,
     pub kind: MessageKind,
     pub name: String,
     pub timestamp: String,
@@ -68,6 +69,16 @@ impl ProtocolEnvelope {
                 "organizationId is required for command, result, and event messages",
             ),
             _ => {}
+        }
+
+        if let Some(value) = self.device_id.as_deref()
+            && !is_opaque_id(value)
+        {
+            report.error(
+                "BELF-PROTOCOL-DEVICE-ID",
+                "deviceId",
+                "deviceId must be a safe opaque identifier",
+            );
         }
 
         if DateTime::parse_from_rfc3339(&self.timestamp).is_err() {
@@ -185,6 +196,7 @@ impl From<&ProtocolEnvelope> for belf_module_protocol::ProtocolEnvelope {
             message_id: envelope.message_id.clone(),
             module_id: envelope.module_id.clone(),
             organization_id: envelope.organization_id.clone(),
+            device_id: envelope.device_id.clone(),
             kind: envelope.kind,
             name: envelope.name.clone(),
             timestamp: envelope.timestamp.clone(),
@@ -201,6 +213,7 @@ impl From<belf_module_protocol::ProtocolEnvelope> for ProtocolEnvelope {
             message_id: envelope.message_id,
             module_id: envelope.module_id,
             organization_id: envelope.organization_id,
+            device_id: envelope.device_id,
             kind: envelope.kind,
             name: envelope.name,
             timestamp: envelope.timestamp,

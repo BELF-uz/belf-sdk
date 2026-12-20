@@ -24,6 +24,12 @@ pub struct ProtocolEnvelope {
         deserialize_with = "deserialize_optional_non_null"
     )]
     pub organization_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
+    pub device_id: Option<String>,
     pub kind: MessageKind,
     pub name: String,
     pub timestamp: String,
@@ -97,6 +103,17 @@ impl ProtocolEnvelope {
                 "organizationId is required for command, result, and event messages",
             ),
             _ => {}
+        }
+
+        if let Some(value) = self.device_id.as_deref()
+            && !is_opaque_id(value)
+        {
+            violation(
+                &mut violations,
+                "BELF-PROTOCOL-DEVICE-ID",
+                "deviceId",
+                "deviceId must be a safe opaque identifier",
+            );
         }
 
         if DateTime::parse_from_rfc3339(&self.timestamp).is_err() {

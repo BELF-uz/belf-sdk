@@ -87,11 +87,17 @@ fn main() {
         if mode == "wrong-organization" {
             result.organization_id = Some("org_other".to_owned());
         }
+        if mode == "wrong-device" {
+            result.device_id = Some("device_other".to_owned());
+        }
         write(&result);
         if mode == "duplicate" {
             write(&result);
         }
-        if matches!(mode.as_str(), "wrong-module-result" | "wrong-organization") {
+        if matches!(
+            mode.as_str(),
+            "wrong-module-result" | "wrong-organization" | "wrong-device"
+        ) {
             thread::sleep(Duration::from_secs(5));
             return;
         }
@@ -107,6 +113,7 @@ fn fixture_command(message_id: &str, organization_id: &str) -> ProtocolEnvelope 
         message_id: message_id.to_owned(),
         module_id: "employee-monitoring".to_owned(),
         organization_id: Some(organization_id.to_owned()),
+        device_id: Some("device_123".to_owned()),
         kind: MessageKind::Command,
         name: "employee-monitoring.status".to_owned(),
         timestamp: "2026-12-20T10:15:30Z".to_owned(),
@@ -121,6 +128,7 @@ fn flood_event(index: usize) -> ProtocolEnvelope {
         message_id: format!("flood_event_{index}"),
         module_id: "employee-monitoring".to_owned(),
         organization_id: Some("org_123".to_owned()),
+        device_id: Some("device_123".to_owned()),
         kind: MessageKind::Event,
         name: "employee-monitoring.observation-available".to_owned(),
         timestamp: "2026-12-20T10:15:31Z".to_owned(),
@@ -157,6 +165,7 @@ fn health(module_id: &str) -> ProtocolEnvelope {
         message_id: "health_ready".to_owned(),
         module_id: module_id.to_owned(),
         organization_id: None,
+        device_id: None,
         kind: MessageKind::Health,
         name: "ready".to_owned(),
         timestamp: "2026-12-20T10:15:30Z".to_owned(),
@@ -171,6 +180,7 @@ fn event(command: &ProtocolEnvelope) -> ProtocolEnvelope {
         message_id: "event_1".to_owned(),
         module_id: command.module_id.clone(),
         organization_id: command.organization_id.clone(),
+        device_id: command.device_id.clone(),
         kind: MessageKind::Event,
         name: "employee-monitoring.observation-available".to_owned(),
         timestamp: "2026-12-20T10:15:31Z".to_owned(),
@@ -185,6 +195,7 @@ fn result(command: &ProtocolEnvelope) -> ProtocolEnvelope {
         message_id: command.message_id.clone(),
         module_id: command.module_id.clone(),
         organization_id: command.organization_id.clone(),
+        device_id: command.device_id.clone(),
         kind: MessageKind::Result,
         name: command.name.clone(),
         timestamp: "2026-12-20T10:15:32Z".to_owned(),

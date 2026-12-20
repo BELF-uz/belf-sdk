@@ -170,6 +170,7 @@ struct PendingCommand {
     message_id: String,
     name: String,
     organization_id: Option<String>,
+    device_id: Option<String>,
 }
 
 struct RecentIds {
@@ -394,6 +395,7 @@ impl ModuleProcess {
             message_id: command.message_id.clone(),
             name: command.name.clone(),
             organization_id: command.organization_id.clone(),
+            device_id: command.device_id.clone(),
         };
         self.pending = Some(pending.clone());
         if let Err(error) = self.dispatch(command, deadline) {
@@ -629,6 +631,12 @@ impl ModuleProcess {
                     return Err(ModuleHostError::UnexpectedOrganization {
                         expected: pending.organization_id.clone(),
                         actual: envelope.organization_id,
+                    });
+                }
+                if envelope.device_id != pending.device_id {
+                    return Err(ModuleHostError::UnexpectedDevice {
+                        expected: pending.device_id.clone(),
+                        actual: envelope.device_id,
                     });
                 }
                 Ok(Some(envelope))

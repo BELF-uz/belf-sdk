@@ -24,6 +24,7 @@ configured byte limit before unbounded allocation. See
   "messageId": "msg-01JABC",
   "moduleId": "calendar",
   "organizationId": "org-42",
+  "deviceId": "device-17",
   "kind": "command",
   "name": "calendar.list-events",
   "timestamp": "2026-12-19T09:30:00+05:00",
@@ -40,6 +41,7 @@ configured byte limit before unbounded allocation. See
 | `messageId` | Safe opaque ID, 1–160 characters. |
 | `moduleId` | Canonical immutable module ID. |
 | `organizationId` | Required for command, result, and event messages. |
+| `deviceId` | Optional trusted device context; native clients set it from host authorization, never from web content. |
 | `kind` | `command`, `result`, `event`, `error`, or `health`. |
 | `name` | Starts with `<moduleId>.`, except health messages. |
 | `timestamp` | RFC 3339 timestamp with an offset. |
@@ -52,7 +54,8 @@ digits, `_`, `-`, `.`, or `:`. They are identifiers, not display text.
 ## Message kinds
 
 - A `command` requests one declared operation and requires organization and
-  idempotency context.
+  idempotency context. Native client hosts also attach their authenticated
+  `deviceId`.
 - A `result` correlates with a command through host state and returns a declared
   output type. On stdio it reuses the command `messageId` and `name`.
 - An `event` announces a committed state change. Its payload contains IDs only.

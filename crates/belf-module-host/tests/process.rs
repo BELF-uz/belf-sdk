@@ -130,6 +130,7 @@ fn command(message_id: &str) -> ProtocolEnvelope {
         message_id: message_id.to_owned(),
         module_id: "employee-monitoring".to_owned(),
         organization_id: Some("org_123".to_owned()),
+        device_id: Some("device_123".to_owned()),
         kind: MessageKind::Command,
         name: "employee-monitoring.status".to_owned(),
         timestamp: "2026-12-20T10:15:30Z".to_owned(),
@@ -346,6 +347,22 @@ fn rejects_a_result_for_another_organization() {
         error,
         ModuleHostError::UnexpectedOrganization { expected, actual }
             if expected.as_deref() == Some("org_123") && actual.as_deref() == Some("org_other")
+    ));
+    assert_eq!(process.health().state, HealthState::Unhealthy);
+}
+
+#[test]
+fn rejects_a_result_for_another_device() {
+    let fixture = Fixture::new("wrong-device");
+    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+
+    let error = process.invoke(command("msg_wrong_device")).unwrap_err();
+
+    assert!(matches!(
+        error,
+        ModuleHostError::UnexpectedDevice { expected, actual }
+            if expected.as_deref() == Some("device_123")
+                && actual.as_deref() == Some("device_other")
     ));
     assert_eq!(process.health().state, HealthState::Unhealthy);
 }

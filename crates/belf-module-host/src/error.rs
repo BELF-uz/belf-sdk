@@ -49,6 +49,11 @@ pub enum ModuleHostError {
         expected: Option<String>,
         actual: Option<String>,
     },
+    #[error("module response device {actual:?} did not match pending device {expected:?}")]
+    UnexpectedDevice {
+        expected: Option<String>,
+        actual: Option<String>,
+    },
     #[error("module emitted duplicate terminal response for `{0}`")]
     DuplicateResponse(String),
     #[error("module emitted terminal response `{0}` without a pending command")]

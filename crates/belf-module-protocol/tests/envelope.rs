@@ -7,6 +7,7 @@ fn valid_envelope() -> ProtocolEnvelope {
         message_id: "msg_123".to_owned(),
         module_id: "employee-monitoring".to_owned(),
         organization_id: Some("org_123".to_owned()),
+        device_id: Some("device_123".to_owned()),
         kind: MessageKind::Command,
         name: "employee-monitoring.status".to_owned(),
         timestamp: "2026-12-20T10:15:30Z".to_owned(),
@@ -106,16 +107,32 @@ fn rejects_invalid_timestamp_and_wrong_name_prefix() {
 }
 
 #[test]
+fn rejects_an_unsafe_device_id() {
+    let mut envelope = valid_envelope();
+    envelope.device_id = Some("../../device".to_owned());
+
+    let violations = envelope.validate().unwrap_err();
+
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.path == "deviceId")
+    );
+}
+
+#[test]
 fn omits_absent_optional_fields_and_rejects_explicit_null() {
     let mut envelope = valid_envelope();
     envelope.kind = MessageKind::Health;
     envelope.name = "ready".to_owned();
     envelope.organization_id = None;
+    envelope.device_id = None;
     envelope.idempotency_key = None;
 
     let encoded = serde_json::to_value(&envelope).unwrap();
     let object = encoded.as_object().unwrap();
     assert!(!object.contains_key("organizationId"));
+    assert!(!object.contains_key("deviceId"));
     assert!(!object.contains_key("idempotencyKey"));
 
     let mut with_null = encoded;

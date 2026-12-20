@@ -9,6 +9,7 @@ fn envelope_with_payload(payload: serde_json::Value) -> ProtocolEnvelope {
         message_id: "msg_123".to_owned(),
         module_id: "employee-monitoring".to_owned(),
         organization_id: Some("org_123".to_owned()),
+        device_id: Some("device_123".to_owned()),
         kind: MessageKind::Result,
         name: "employee-monitoring.status".to_owned(),
         timestamp: "2026-12-20T10:15:30Z".to_owned(),
