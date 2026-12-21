@@ -1,0 +1,20 @@
+"""Business logic of the {{module_id}} module."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+MODULE_ID = "{{module_id}}"
+"""The immutable BELF module ID."""
+
+
+@dataclass(frozen=True)
+class Description:
+    """The module identity for one organization."""
+
+    module_id: str
+    organization_id: str
+
+
+def describe(organization_id: str) -> Description:
+    return Description(module_id=MODULE_ID, organization_id=organization_id)

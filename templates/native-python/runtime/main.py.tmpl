@@ -1,0 +1,36 @@
+"""Runs the {{module_id}} module as a Module Protocol v1 process: one JSON
+envelope per line on stdin, one response per line on stdout."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+# The module root holds the `services`, `adapters` and `contracts` packages.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from runtime.protocol import handle_envelope, health_request  # noqa: E402
+from services.{{snake_id}}_service import MODULE_ID  # noqa: E402
+
+
+def main(arguments: list[str]) -> int:
+    if "--self-test" in arguments or "--health" in arguments:
+        response = handle_envelope(health_request())
+        if response["moduleId"] != MODULE_ID or response["payload"]["status"] != "ok":
+            print("runtime self-test failed", file=sys.stderr)
+            return 1
+        print(json.dumps(response))
+        return 0
+
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        response = handle_envelope(json.loads(line))
+        sys.stdout.write(json.dumps(response) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

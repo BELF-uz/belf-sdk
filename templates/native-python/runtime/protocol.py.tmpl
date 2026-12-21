@@ -1,0 +1,44 @@
+"""Module Protocol v1 handling for the stdio runtime."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from services.{{snake_id}}_service import MODULE_ID
+
+
+def handle_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
+    """Answers one Module Protocol v1 request envelope."""
+    if envelope.get("protocolVersion") != 1 or envelope.get("kind") != "health":
+        raise ValueError("runtime accepts a Module Protocol v1 health request")
+    return {
+        "protocolVersion": 1,
+        "messageId": f"{envelope.get('messageId')}:result",
+        "moduleId": MODULE_ID,
+        "organizationId": None,
+        "kind": "health",
+        "name": f"{MODULE_ID}.health",
+        "timestamp": _now(),
+        "idempotencyKey": None,
+        "payload": {"status": "ok"},
+    }
+
+
+def health_request() -> dict[str, Any]:
+    """The request a host sends to check that the module is ready."""
+    return {
+        "protocolVersion": 1,
+        "messageId": "health-check",
+        "moduleId": MODULE_ID,
+        "organizationId": None,
+        "kind": "health",
+        "name": f"{MODULE_ID}.health",
+        "timestamp": _now(),
+        "idempotencyKey": None,
+        "payload": {},
+    }
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")

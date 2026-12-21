@@ -5,7 +5,7 @@ use regex::Regex;
 use super::codegen::{camel, header, pascal, sorted_commands, sorted_dependencies, sorted_events};
 use super::{
     Binding, ImportReference, LanguagePack, ResourceFiles, ResourceNames, ResourceTemplates,
-    RuntimeTarget, SourceFile, Tool,
+    RuntimeTarget, SourceFile, Tool, kebab_stem,
 };
 use crate::contract::{ContractField, ContractType, ModuleContract};
 use crate::manifest::ModuleManifest;
@@ -16,6 +16,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     source_extensions: &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
     entrypoint_extensions: &["ts", "js"],
     build_cache_directories: &["node_modules"],
+    test_file_suffixes: &[],
     toolchain: &[
         Tool {
             name: "node",
@@ -75,6 +76,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
             },
         ],
         resources: Some(ResourceTemplates {
+            file_stem: kebab_stem,
             route,
             event,
             handler,

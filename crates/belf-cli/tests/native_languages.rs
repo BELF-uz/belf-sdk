@@ -1,5 +1,6 @@
-//! Rust and Go native modules complete the whole CLI workflow and their
-//! packaged binary answers Module Protocol v1 requests.
+//! Native modules in every scaffolded language complete the whole CLI
+//! workflow, and their packaged runtime answers Module Protocol v1 requests.
+//! A language whose toolchain is not installed is skipped with a notice.
 
 use std::fs;
 use std::io::{self, Write};
@@ -33,21 +34,70 @@ impl Drop for TestDirectory {
     }
 }
 
+/// How a language's packaged runtime is started.
+struct Runtime {
+    entrypoint: &'static str,
+    /// The interpreter that runs the entrypoint, or `None` for an executable.
+    launcher: Option<(&'static str, &'static [&'static str])>,
+}
+
+const EXECUTABLE: Runtime = Runtime {
+    entrypoint: "bin/billing-sync",
+    launcher: None,
+};
+
 #[test]
 fn rust_native_module_completes_the_cli_workflow() {
-    native_workflow("rust", write_rust_layer_tests);
+    native_workflow("rust", write_rust_layer_tests, EXECUTABLE);
 }
 
 #[test]
 fn go_native_module_completes_the_cli_workflow() {
-    if ProcessCommand::new("go").arg("version").output().is_err() {
-        eprintln!("skipped: the Go toolchain (`go`) is not installed");
+    if missing("go", &["version"]) {
         return;
     }
-    native_workflow("go", write_go_layer_tests);
+    native_workflow("go", write_go_layer_tests, EXECUTABLE);
 }
 
-fn native_workflow(language: &str, write_layer_tests: fn(&Path)) {
+#[test]
+fn python_native_module_completes_the_cli_workflow() {
+    if missing("python3", &["--version"]) {
+        return;
+    }
+    native_workflow(
+        "python",
+        write_python_layer_tests,
+        Runtime {
+            entrypoint: "runtime/main.py",
+            launcher: Some(("python3", &[])),
+        },
+    );
+}
+
+#[test]
+fn java_native_module_completes_the_cli_workflow() {
+    if missing("java", &["--version"]) || missing("mvn", &["--version"]) {
+        return;
+    }
+    native_workflow(
+        "java",
+        write_java_layer_tests,
+        Runtime {
+            entrypoint: "bin/billing-sync.jar",
+            launcher: Some(("java", &["-jar"])),
+        },
+    );
+}
+
+fn missing(tool: &str, arguments: &[&str]) -> bool {
+    let missing = ProcessCommand::new(tool).args(arguments).output().is_err();
+    if missing {
+        eprintln!("skipped: `{tool}` is not installed");
+    }
+    missing
+}
+
+fn native_workflow(language: &str, write_layer_tests: fn(&Path), runtime: Runtime) {
     let temp = TestDirectory::new(language);
     run_belf(
         &temp.0,
@@ -90,13 +140,22 @@ fn native_workflow(language: &str, write_layer_tests: fn(&Path)) {
         ],
     );
     let extracted = temp.0.join("extracted");
+    let executable = runtime.launcher.is_none().then_some(runtime.entrypoint);
     extract(
         &packages.join("billing-sync-0.1.0.belf.zip"),
         &extracted,
-        "bin/billing-sync",
+        executable,
     );
 
-    let mut runtime = ProcessCommand::new(extracted.join("bin/billing-sync"))
+    let mut command = match runtime.launcher {
+        Some((launcher, arguments)) => {
+            let mut command = ProcessCommand::new(launcher);
+            command.args(arguments).arg(runtime.entrypoint);
+            command
+        }
+        None => ProcessCommand::new(extracted.join(runtime.entrypoint)),
+    };
+    let mut runtime = command
         .current_dir(&extracted)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -119,9 +178,9 @@ fn native_workflow(language: &str, write_layer_tests: fn(&Path)) {
     assert_eq!(response["payload"]["status"], "ok");
 }
 
-/// Extracts a package and checks that only the runtime entrypoint is
-/// executable.
-fn extract(archive_path: &Path, destination: &Path, entrypoint: &str) {
+/// Extracts a package and checks that only a native executable entrypoint is
+/// stored with execute permission.
+fn extract(archive_path: &Path, destination: &Path, executable: Option<&str>) {
     let mut archive = ZipArchive::new(fs::File::open(archive_path).unwrap()).unwrap();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).unwrap();
@@ -131,7 +190,14 @@ fn extract(archive_path: &Path, destination: &Path, entrypoint: &str) {
             "build cache was packaged: {}",
             relative.display()
         );
-        let expected_mode = if relative == Path::new(entrypoint) {
+        assert!(
+            !relative
+                .components()
+                .any(|part| part.as_os_str() == "__pycache__"),
+            "bytecode cache was packaged: {}",
+            relative.display()
+        );
+        let expected_mode = if executable.is_some_and(|path| relative == Path::new(path)) {
             0o755
         } else {
             0o644
@@ -172,6 +238,32 @@ fn write_go_layer_tests(root: &Path) {
             root.join("tests").join(layer).join("boundary_test.go"),
             format!(
                 "package {layer}\n\nimport (\n\t\"testing\"\n\n\t\"github.com/BELF-uz/belf-modules/billing-sync/services\"\n)\n\nfunc TestBoundaryIsCovered(t *testing.T) {{\n\tif services.ModuleID != \"billing-sync\" {{\n\t\tt.Fatal(services.ModuleID)\n\t}}\n}}\n"
+            ),
+        )
+        .unwrap();
+    }
+}
+
+fn write_python_layer_tests(root: &Path) {
+    for layer in ["contracts", "permissions", "events"] {
+        fs::write(
+            root.join("tests").join(layer).join("boundary_test.py"),
+            "import unittest\n\nfrom services.billing_sync_service import MODULE_ID\n\n\nclass BoundaryTest(unittest.TestCase):\n    def test_boundary_is_covered(self) -> None:\n        self.assertEqual(MODULE_ID, \"billing-sync\")\n",
+        )
+        .unwrap();
+    }
+}
+
+fn write_java_layer_tests(root: &Path) {
+    for (layer, class) in [
+        ("contracts", "ContractsBoundaryTest"),
+        ("permissions", "PermissionsBoundaryTest"),
+        ("events", "EventsBoundaryTest"),
+    ] {
+        fs::write(
+            root.join("tests").join(layer).join(format!("{class}.java")),
+            format!(
+                "package uz.belf.modules.billingsync.tests.{layer};\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\nimport uz.belf.modules.billingsync.services.BillingSyncService;\n\nclass {class} {{\n    @Test\n    void boundaryIsCovered() {{\n        assertEquals(\"billing-sync\", BillingSyncService.MODULE_ID);\n    }}\n}}\n"
             ),
         )
         .unwrap();

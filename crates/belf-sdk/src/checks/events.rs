@@ -57,12 +57,14 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
             );
             continue;
         }
-        let event_slug = subscription
-            .id
-            .split_once('.')
-            .map_or(subscription.id.as_str(), |(_, local)| local);
+        let event_slug = name_key(
+            subscription
+                .id
+                .split_once('.')
+                .map_or(subscription.id.as_str(), |(_, local)| local),
+        );
         let has_idempotency_guard = context.files.iter().any(|file| {
-            file.display_path().contains(event_slug)
+            name_key(&file.display_path()).contains(&event_slug)
                 && file.text().is_some_and(|source| {
                     source.contains("claim(") || source.to_ascii_lowercase().contains("idempotency")
                 })
@@ -86,4 +88,14 @@ fn entrypoint_exists(context: &CheckContext<'_>, logical_path: &str) -> bool {
                     .join(format!("{logical_path}.{extension}"))
                     .is_file()
             }))
+}
+
+/// Lowercases a name and drops `-` and `_`, so a kebab-case event name matches
+/// a file named in snake case (Python) or PascalCase (Java).
+fn name_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !matches!(character, '-' | '_'))
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
 }

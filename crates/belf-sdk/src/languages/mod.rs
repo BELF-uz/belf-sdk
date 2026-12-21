@@ -11,7 +11,9 @@
 mod codegen;
 mod csharp;
 mod go;
+mod java;
 mod json;
+mod python;
 mod rust;
 mod typescript;
 
@@ -26,6 +28,8 @@ static PACKS: &[&LanguagePack] = &[
     &typescript::PACK,
     &csharp::PACK,
     &go::PACK,
+    &python::PACK,
+    &java::PACK,
     &json::PACK,
 ];
 
@@ -38,6 +42,9 @@ pub(crate) struct LanguagePack {
     pub entrypoint_extensions: &'static [&'static str],
     /// Build output and dependency directories that are never module source.
     pub build_cache_directories: &'static [&'static str],
+    /// File name endings that mark a test file, besides the language-neutral
+    /// `.test.` and `.spec.`.
+    pub test_file_suffixes: &'static [&'static str],
     /// Tools `belf doctor` checks, with the arguments that print a version.
     pub toolchain: &'static [Tool],
     /// The contract binding `belf module generate` writes for this language.
@@ -101,6 +108,10 @@ pub(crate) struct RuntimeTarget {
 /// Writers for the source files of each `belf module add` resource kind that
 /// has code.
 pub(crate) struct ResourceTemplates {
+    /// The file name, without extension, of a resource source file; `role` is
+    /// `route`, `handler`, `job` and so on. The manifest records adapter paths
+    /// with this name, so it must match the files the writers create.
+    pub file_stem: FileStem,
     pub route: ResourceWriter,
     pub event: ResourceWriter,
     pub handler: ResourceWriter,
@@ -108,6 +119,15 @@ pub(crate) struct ResourceTemplates {
 }
 
 pub(crate) type ResourceWriter = fn(&ResourceNames<'_>) -> ResourceFiles;
+
+/// Arguments: the module ID, the resource name and the file role.
+pub(crate) type FileStem = fn(&str, &str, &str) -> String;
+
+/// `calendar`, `list-events`, `route` → `calendar-list-events-route`, for
+/// languages whose file names may contain `-`.
+pub(crate) fn kebab_stem(module_id: &str, name: &str, role: &str) -> String {
+    format!("{module_id}-{name}-{role}")
+}
 
 pub(crate) struct ResourceFiles {
     /// New files, in creation order. None of them may exist yet.
@@ -186,6 +206,16 @@ pub(crate) fn is_source_extension(extension: &str) -> bool {
 
 pub(crate) fn entrypoint_extensions() -> impl Iterator<Item = &'static str> {
     all().flat_map(|pack| pack.entrypoint_extensions.iter().copied())
+}
+
+pub(crate) fn is_test_file(path: &str) -> bool {
+    path.contains(".test.")
+        || path.contains(".spec.")
+        || all().any(|pack| {
+            pack.test_file_suffixes
+                .iter()
+                .any(|suffix| path.ends_with(suffix))
+        })
 }
 
 pub(crate) fn is_build_cache_directory(name: &str) -> bool {

@@ -110,10 +110,16 @@ The canonical ID never changes. Generators apply deterministic transformations
 only at syntax boundaries:
 
 - kebab-case for directories, URLs, module IDs, and most file stems;
-- snake_case for SQL and Rust identifiers;
-- PascalCase for C# namespaces and generated contract type names;
+- snake_case for SQL, Rust and Python identifiers, and Python file stems such
+  as `calendar_list_events_route.py`;
+- PascalCase for C# namespaces, generated contract type names, and Java file
+  stems such as `CalendarListEventsRoute.java`;
 - SCREAMING_SNAKE_CASE for error or Rust constant names;
-- concatenated lowercase for Go package names where hyphens are invalid.
+- concatenated lowercase for Go package names and the Java package
+  `uz.belf.modules.<id>` where hyphens are invalid.
+
+The manifest records each adapter at the path its language gives it, so a
+Python route is `adapters/http/calendar_list_events_route`.
 
 Do not choose a second alias for any of these forms. Use the generated mapping.
 

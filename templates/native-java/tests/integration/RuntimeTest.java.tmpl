@@ -1,0 +1,34 @@
+package uz.belf.modules.{{flat_id}}.tests.integration;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.jupiter.api.Test;
+import uz.belf.modules.{{flat_id}}.runtime.Protocol;
+import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service;
+
+class RuntimeTest {
+    @Test
+    void answersHealthRequests() {
+        JsonNode response = Protocol.handle(Protocol.healthRequest());
+        assertEquals({{pascal_id}}Service.MODULE_ID, response.path("moduleId").asText());
+        assertEquals("health-check:result", response.path("messageId").asText());
+        assertEquals("ok", response.path("payload").path("status").asText());
+    }
+
+    @Test
+    void rejectsRequestsItDoesNotHandle() {
+        ObjectNode request = Protocol.healthRequest();
+        request.put("kind", "command");
+        assertThrows(IllegalArgumentException.class, () -> Protocol.handle(request));
+    }
+
+    @Test
+    void serviceDescribesTheModuleForAnOrganization() {
+        {{pascal_id}}Service.Description description = {{pascal_id}}Service.describe("org-1");
+        assertEquals("{{module_id}}", description.moduleId());
+        assertEquals("org-1", description.organizationId());
+    }
+}

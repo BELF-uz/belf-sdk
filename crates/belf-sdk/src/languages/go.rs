@@ -7,7 +7,7 @@ use super::codegen::{
 };
 use super::{
     Binding, ImportReference, LanguagePack, ResourceFiles, ResourceNames, ResourceTemplates,
-    RuntimeTarget, SourceFile, Tool,
+    RuntimeTarget, SourceFile, Tool, kebab_stem,
 };
 use crate::contract::{ContractField, ContractType, ModuleContract};
 use crate::manifest::ModuleManifest;
@@ -18,6 +18,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     source_extensions: &["go"],
     entrypoint_extensions: &["go"],
     build_cache_directories: &[],
+    test_file_suffixes: &["_test.go"],
     toolchain: &[Tool {
         name: "go",
         version_arguments: &["version"],
@@ -67,6 +68,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
             },
         ],
         resources: Some(ResourceTemplates {
+            file_stem: kebab_stem,
             route,
             event,
             handler,
