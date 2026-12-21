@@ -5,12 +5,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 
 use crate::contract::ModuleContract;
+use crate::languages::{self, RuntimeTarget};
 use crate::manifest::{
     CompatibilityManifest, DataManifest, EventsManifest, FrontendManifest, FrontendMenuManifest,
     FrontendRouteManifest, HooksManifest, LocalizedText, ModuleManifest, RuntimeManifest,
     TestsManifest,
 };
-use crate::templates::assets_for_preset;
+use crate::templates::assets_for;
 use crate::{DerivedNames, ModuleId, ModuleIdError};
 
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -67,6 +68,25 @@ impl Preset {
             Self::Integration => "json",
         }
     }
+
+    /// The manifest `runtime.kind` modules of this preset run on.
+    fn runtime_kind(self) -> &'static str {
+        match self {
+            Self::Fullstack | Self::Backend | Self::Frontend => "node",
+            Self::Native => "native",
+            Self::Wasm => "wasm",
+            Self::Integration => "remote",
+        }
+    }
+
+    pub(crate) fn has_frontend(self) -> bool {
+        matches!(self, Self::Fullstack | Self::Frontend)
+    }
+
+    /// Whether the scaffold includes the language's HTTP adapter.
+    pub(crate) fn has_http_routes(self) -> bool {
+        !matches!(self, Self::Frontend)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -90,13 +110,14 @@ pub fn scaffold_module(options: ScaffoldOptions) -> Result<ScaffoldResult, Scaff
         .language
         .as_deref()
         .unwrap_or_else(|| options.preset.default_language());
-    if language != options.preset.default_language() {
+    let runtime_kind = options.preset.runtime_kind();
+    let Some(target) = languages::find(language).and_then(|pack| pack.runtime(runtime_kind)) else {
         return Err(ScaffoldError::UnsupportedLanguage {
             preset: options.preset.as_str(),
             language: language.to_owned(),
-            supported: options.preset.default_language(),
+            supported: languages::supported_for_runtime(runtime_kind).join(", "),
         });
-    }
+    };
 
     let destination_base = absolute_path(&options.destination)?;
     let root = if options.in_place {
@@ -116,7 +137,7 @@ pub fn scaffold_module(options: ScaffoldOptions) -> Result<ScaffoldResult, Scaff
     })?;
 
     let staging = create_staging_directory(parent, &module_id)?;
-    let generation = generate_staging(&staging, &module_id, options.preset, language);
+    let generation = generate_staging(&staging, &module_id, options.preset, language, target);
     if let Err(error) = generation {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
@@ -249,6 +270,7 @@ fn generate_staging(
     module_id: &ModuleId,
     preset: Preset,
     language: &str,
+    target: &'static RuntimeTarget,
 ) -> Result<(), ScaffoldError> {
     for relative in CANONICAL_DIRECTORIES {
         let path = root.join(relative);
@@ -262,7 +284,7 @@ fn generate_staging(
     let names = DerivedNames::from(module_id);
     let display_name = display_name(module_id);
     let pascal_id = pascal_id(module_id);
-    for asset in assets_for_preset(preset) {
+    for asset in assets_for(preset, target) {
         let relative = render(asset.path, &names, &display_name, &pascal_id);
         let relative_path = Path::new(&relative);
         if !safe_relative_path(relative_path) {
@@ -284,7 +306,16 @@ fn generate_staging(
         })?;
     }
 
-    let manifest = build_manifest(module_id, preset, language, &display_name, &pascal_id);
+    let entrypoint = render(target.entrypoint, &names, &display_name, &pascal_id);
+    let manifest = build_manifest(
+        module_id,
+        preset,
+        language,
+        target,
+        entrypoint,
+        &display_name,
+        &pascal_id,
+    );
     let manifest_report = manifest.validate();
     if !manifest_report.is_valid() {
         return Err(ScaffoldError::InvalidGeneratedManifest {
@@ -343,31 +374,17 @@ fn build_manifest(
     module_id: &ModuleId,
     preset: Preset,
     language: &str,
+    target: &RuntimeTarget,
+    entrypoint: String,
     display_name: &str,
     pascal_id: &str,
 ) -> ModuleManifest {
-    let frontend_enabled = matches!(preset, Preset::Fullstack | Preset::Frontend);
-    let runtime_kind = match preset {
-        Preset::Native => "native",
-        Preset::Wasm => "wasm",
-        Preset::Integration => "remote",
-        _ => "node",
-    };
-    let entrypoint = match preset {
-        Preset::Native => format!("bin/Belf.{pascal_id}.Module.dll"),
-        Preset::Wasm => format!("dist/{}.wasm", module_id.as_str()),
-        Preset::Integration => format!("services/{}-service.json", module_id.as_str()),
-        _ => "runtime/index.js".to_owned(),
-    };
-    let tests = match preset {
-        Preset::Native => vec![
-            "dotnet build --nologo".to_owned(),
-            "dotnet run --no-build -- --self-test".to_owned(),
-        ],
-        Preset::Wasm => vec!["cargo test".to_owned()],
-        Preset::Integration => Vec::new(),
-        _ => vec!["npm test".to_owned()],
-    };
+    let frontend_enabled = preset.has_frontend();
+    let tests = target
+        .test_commands
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
 
     ModuleManifest {
         schema_version: 1,
@@ -382,7 +399,7 @@ fn build_manifest(
             protocol: 1,
         },
         runtime: RuntimeManifest {
-            kind: runtime_kind.to_owned(),
+            kind: target.kind.to_owned(),
             language: language.to_owned(),
             entrypoint,
         },
@@ -502,7 +519,7 @@ pub enum ScaffoldError {
     UnsupportedLanguage {
         preset: &'static str,
         language: String,
-        supported: &'static str,
+        supported: String,
     },
     #[error("destination `{path}` is not empty")]
     DestinationNotEmpty { path: PathBuf },

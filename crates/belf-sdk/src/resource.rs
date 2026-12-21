@@ -11,6 +11,7 @@ use thiserror::Error;
 use crate::contract::{
     CommandContract, ContractEvent, ContractField, ContractType, ModuleContract, TypeDefinition,
 };
+use crate::languages::{self, ResourceNames, ResourceTemplates, ResourceWriter};
 use crate::manifest::{
     FrontendMenuManifest, FrontendRouteManifest, JobManifest, PermissionManifest, RouteManifest,
     RpcManifest, SubscribedEventManifest,
@@ -167,7 +168,9 @@ pub fn add_resource(
                     .collect(),
             });
             plan_route_contract(&mut plan, &root, &module_id, &logical_id, resource_name)?;
-            plan_route_files(&mut plan, &manifest, resource_name)?;
+            plan_source_files(&mut plan, &manifest, resource_name, |templates| {
+                templates.route
+            })?;
             manifest_changed = true;
         }
         ResourceKind::Event => {
@@ -229,7 +232,9 @@ pub fn add_resource(
                     contract: payload_name,
                     delivery: "after-commit".to_owned(),
                 });
-            plan_event_files(&mut plan, &manifest, resource_name)?;
+            plan_source_files(&mut plan, &manifest, resource_name, |templates| {
+                templates.event
+            })?;
             manifest_changed = true;
         }
         ResourceKind::Handler => {
@@ -246,7 +251,9 @@ pub fn add_resource(
                 handler: format!("adapters/events/{}-{file_slug}-handler", module_id),
                 idempotent: true,
             });
-            plan_handler_files(&mut plan, &manifest, &file_slug)?;
+            plan_source_files(&mut plan, &manifest, &file_slug, |templates| {
+                templates.handler
+            })?;
             manifest_changed = true;
         }
         ResourceKind::Job => {
@@ -258,7 +265,9 @@ pub fn add_resource(
                 schedule: "0 9 * * *".to_owned(),
                 handler: format!("adapters/jobs/{}-{resource_name}-job", module_id),
             });
-            plan_job_files(&mut plan, &manifest, resource_name)?;
+            plan_source_files(&mut plan, &manifest, resource_name, |templates| {
+                templates.job
+            })?;
             manifest_changed = true;
         }
         ResourceKind::Migration => {
@@ -423,172 +432,21 @@ fn plan_route_contract(
     )
 }
 
-fn plan_route_files(
+/// Plans the source files a language pack writes for a route, event, handler
+/// or job of the module's runtime language.
+fn plan_source_files(
     plan: &mut FilePlan,
     manifest: &ModuleManifest,
     name: &str,
+    select: fn(&ResourceTemplates) -> ResourceWriter,
 ) -> Result<(), ResourceError> {
-    let module_id = manifest.id.as_str();
-    let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
-        "typescript" => {
-            plan.create(
-                format!("services/{module_id}-{name}-service.ts").into(),
-                format!(
-                    "import type {{ {type_name}Input, {type_name}Result }} from \"../contracts/generated/contracts.js\";\n\nexport async function execute{type_name}(input: {type_name}Input): Promise<{type_name}Result> {{\n  void input;\n  return {{ entityIds: [] }};\n}}\n"
-                )
-                .into_bytes(),
-            )?;
-            plan.create(
-                format!("adapters/http/{module_id}-{name}-route.ts").into(),
-                format!(
-                    "import type {{ {type_name}Input, {type_name}Result }} from \"../../contracts/generated/contracts.js\";\nimport {{ execute{type_name} }} from \"../../services/{module_id}-{name}-service.js\";\n\nexport interface {type_name}RouteContext {{\n  organizationId: string;\n  actorId: string;\n}}\n\nexport interface {type_name}RouteGuards {{\n  organization(request: unknown): Promise<{type_name}RouteContext>;\n  moduleEnabled(organizationId: string, moduleId: string): Promise<void>;\n  permission(organizationId: string, actorId: string, permission: string): Promise<void>;\n  contract(request: unknown, contractName: string): {type_name}Input;\n}}\n\nexport function create{type_name}Route(guards: {type_name}RouteGuards) {{\n  return async function {name_camel}Route(request: unknown): Promise<{type_name}Result> {{\n    const context = await guards.organization(request);\n    await guards.moduleEnabled(context.organizationId, \"{module_id}\");\n    await guards.permission(context.organizationId, context.actorId, \"{module_id}.{name}\");\n    const validated = guards.contract(request, \"{type_name}Input\");\n    const input: {type_name}Input = {{\n      ...validated,\n      organizationId: context.organizationId,\n    }};\n    return execute{type_name}(input);\n  }};\n}}\n",
-                    name_camel = camel(name)
-                )
-                .into_bytes(),
-            )?;
-        }
-        "csharp" => {
-            plan.create(
-                format!("services/{module_id}-{name}-service.cs").into(),
-                format!(
-                    "using Belf.Modules.{module_pascal}.Contracts;\n\nnamespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed class {type_name}Service\n{{\n    public Task<{type_name}Result> ExecuteAsync({type_name}Input input, CancellationToken cancellationToken = default)\n    {{\n        cancellationToken.ThrowIfCancellationRequested();\n        return Task.FromResult(new {type_name}Result(Array.Empty<string>()));\n    }}\n}}\n",
-                    module_pascal = pascal(module_id)
-                )
-                .into_bytes(),
-            )?;
-            plan.create(
-                format!("adapters/http/{module_id}-{name}-route.cs").into(),
-                format!(
-                    "using Belf.Modules.{module_pascal}.Contracts;\nusing Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Http;\n\npublic sealed record {type_name}RouteContext(string OrganizationId, string ActorId);\n\npublic interface I{type_name}RouteGuards\n{{\n    Task<{type_name}RouteContext> OrganizationAsync(object request, CancellationToken cancellationToken);\n    Task ModuleEnabledAsync(string organizationId, string moduleId, CancellationToken cancellationToken);\n    Task PermissionAsync(string organizationId, string actorId, string permission, CancellationToken cancellationToken);\n    Task<{type_name}Input> ContractAsync(object request, string contractName, CancellationToken cancellationToken);\n}}\n\npublic sealed class {type_name}Route({type_name}Service service, I{type_name}RouteGuards guards)\n{{\n    public async Task<{type_name}Result> InvokeAsync(object request, CancellationToken cancellationToken = default)\n    {{\n        var context = await guards.OrganizationAsync(request, cancellationToken);\n        await guards.ModuleEnabledAsync(context.OrganizationId, \"{module_id}\", cancellationToken);\n        await guards.PermissionAsync(context.OrganizationId, context.ActorId, \"{module_id}.{name}\", cancellationToken);\n        var validated = await guards.ContractAsync(request, \"{type_name}Input\", cancellationToken);\n        var input = validated with {{ OrganizationId = context.OrganizationId }};\n        return await service.ExecuteAsync(input, cancellationToken);\n    }}\n}}\n",
-                    module_pascal = pascal(module_id)
-                )
-                .into_bytes(),
-            )?;
-        }
-        language => return Err(ResourceError::UnsupportedRuntime(language.to_owned())),
-    }
-    Ok(())
-}
-
-fn plan_event_files(
-    plan: &mut FilePlan,
-    manifest: &ModuleManifest,
-    name: &str,
-) -> Result<(), ResourceError> {
-    let module_id = manifest.id.as_str();
-    let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
-        "typescript" => plan.create(
-            format!("services/{module_id}-{name}-publisher.ts").into(),
-            format!(
-                "export interface EventOutbox {{\n  publishAfterCommit(event: {{ id: string; name: string; payload: {{ entityId: string }}; idempotencyKey: string }}): Promise<void>;\n}}\n\nexport async function publish{type_name}(outbox: EventOutbox, eventId: string, entityId: string) {{\n  await outbox.publishAfterCommit({{ id: eventId, name: \"{module_id}.{name}\", payload: {{ entityId }}, idempotencyKey: eventId }});\n}}\n"
-            )
-            .into_bytes(),
-        )?,
-        "csharp" => plan.create(
-            format!("services/{module_id}-{name}-publisher.cs").into(),
-            format!(
-                "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed record {type_name}Event(string Id, string Name, string EntityId, string IdempotencyKey);\n\npublic interface I{type_name}EventOutbox\n{{\n    Task PublishAfterCommitAsync({type_name}Event moduleEvent, CancellationToken cancellationToken);\n}}\n\npublic sealed class {type_name}Publisher(I{type_name}EventOutbox outbox)\n{{\n    public Task PublishAsync(string eventId, string entityId, CancellationToken cancellationToken = default) =>\n        outbox.PublishAfterCommitAsync(\n            new {type_name}Event(eventId, \"{module_id}.{name}\", entityId, eventId),\n            cancellationToken);\n}}\n",
-                module_pascal = pascal(module_id)
-            )
-            .into_bytes(),
-        )?,
-        language => return Err(ResourceError::UnsupportedRuntime(language.to_owned())),
-    }
-    Ok(())
-}
-
-fn plan_handler_files(
-    plan: &mut FilePlan,
-    manifest: &ModuleManifest,
-    name: &str,
-) -> Result<(), ResourceError> {
-    let module_id = manifest.id.as_str();
-    let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
-        "typescript" => {
-            plan.create(
-                format!("services/{module_id}-{name}-handler-service.ts").into(),
-                format!(
-                    "export interface ProcessedEventStore {{\n  claim(idempotencyKey: string): Promise<boolean>;\n}}\n\nexport async function handle{type_name}(store: ProcessedEventStore, idempotencyKey: string, entityId: string) {{\n  if (!(await store.claim(idempotencyKey))) return {{ duplicate: true }};\n  return {{ duplicate: false, entityId }};\n}}\n"
-                )
-                .into_bytes(),
-            )?;
-            plan.create(
-                format!("adapters/events/{module_id}-{name}-handler.ts").into(),
-                format!(
-                    "export {{ handle{type_name} }} from \"../../services/{module_id}-{name}-handler-service.js\";\n"
-                )
-                .into_bytes(),
-            )?;
-        }
-        "csharp" => {
-            plan.create(
-                format!("services/{module_id}-{name}-handler-service.cs").into(),
-                format!(
-                    "namespace Belf.Modules.{module_pascal}.Services;\n\npublic interface I{type_name}ProcessedEventStore\n{{\n    Task<bool> ClaimAsync(string idempotencyKey, CancellationToken cancellationToken);\n}}\n\npublic sealed record {type_name}HandlerResult(bool Duplicate, string EntityId);\n\npublic sealed class {type_name}HandlerService(I{type_name}ProcessedEventStore store)\n{{\n    public async Task<{type_name}HandlerResult> HandleAsync(string idempotencyKey, string entityId, CancellationToken cancellationToken = default)\n    {{\n        if (!await store.ClaimAsync(idempotencyKey, cancellationToken))\n        {{\n            return new {type_name}HandlerResult(true, entityId);\n        }}\n\n        return new {type_name}HandlerResult(false, entityId);\n    }}\n}}\n",
-                    module_pascal = pascal(module_id)
-                )
-                .into_bytes(),
-            )?;
-            plan.create(
-                format!("adapters/events/{module_id}-{name}-handler.cs").into(),
-                format!(
-                    "using Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Events;\n\npublic sealed class {type_name}Handler({type_name}HandlerService service)\n{{\n    public Task<{type_name}HandlerResult> HandleAsync(string idempotencyKey, string entityId, CancellationToken cancellationToken = default) =>\n        service.HandleAsync(idempotencyKey, entityId, cancellationToken);\n}}\n",
-                    module_pascal = pascal(module_id)
-                )
-                .into_bytes(),
-            )?;
-        }
-        language => return Err(ResourceError::UnsupportedRuntime(language.to_owned())),
-    }
-    Ok(())
-}
-
-fn plan_job_files(
-    plan: &mut FilePlan,
-    manifest: &ModuleManifest,
-    name: &str,
-) -> Result<(), ResourceError> {
-    let module_id = manifest.id.as_str();
-    let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
-        "typescript" => {
-            plan.create(
-                format!("services/{module_id}-{name}-job-service.ts").into(),
-                format!(
-                    "export async function run{type_name}Job(organizationId: string) {{\n  return {{ moduleId: \"{module_id}\", organizationId }};\n}}\n"
-                )
-                .into_bytes(),
-            )?;
-            plan.create(
-                format!("adapters/jobs/{module_id}-{name}-job.ts").into(),
-                format!(
-                    "export {{ run{type_name}Job }} from \"../../services/{module_id}-{name}-job-service.js\";\n"
-                )
-                .into_bytes(),
-            )?;
-        }
-        "csharp" => {
-            plan.create(
-                format!("services/{module_id}-{name}-job-service.cs").into(),
-                format!(
-                    "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed record {type_name}JobResult(string ModuleId, string OrganizationId);\n\npublic sealed class {type_name}JobService\n{{\n    public Task<{type_name}JobResult> RunAsync(string organizationId, CancellationToken cancellationToken = default) =>\n        Task.FromResult(new {type_name}JobResult(\"{module_id}\", organizationId));\n}}\n",
-                    module_pascal = pascal(module_id)
-                )
-                .into_bytes(),
-            )?;
-            plan.create(
-                format!("adapters/jobs/{module_id}-{name}-job.cs").into(),
-                format!(
-                    "using Belf.Modules.{module_pascal}.Services;\n\nnamespace Belf.Modules.{module_pascal}.Adapters.Jobs;\n\npublic sealed class {type_name}Job({type_name}JobService service)\n{{\n    public Task<{type_name}JobResult> RunAsync(string organizationId, CancellationToken cancellationToken = default) =>\n        service.RunAsync(organizationId, cancellationToken);\n}}\n",
-                    module_pascal = pascal(module_id)
-                )
-                .into_bytes(),
-            )?;
-        }
-        language => return Err(ResourceError::UnsupportedRuntime(language.to_owned())),
+    let language = manifest.runtime.language.as_str();
+    let templates = languages::find(language)
+        .and_then(|pack| pack.resources.as_ref())
+        .ok_or_else(|| ResourceError::UnsupportedRuntime(language.to_owned()))?;
+    let names = ResourceNames::new(manifest.id.as_str(), name);
+    for file in select(templates)(&names) {
+        plan.create(file.path.into(), file.contents.into_bytes())?;
     }
     Ok(())
 }
@@ -894,15 +752,6 @@ fn pascal(value: &str) -> String {
             }
         })
         .collect()
-}
-
-fn camel(value: &str) -> String {
-    let pascal = pascal(value);
-    let mut characters = pascal.chars();
-    match characters.next() {
-        Some(first) => first.to_ascii_lowercase().to_string() + characters.as_str(),
-        None => String::new(),
-    }
 }
 
 fn snake(value: &str) -> String {

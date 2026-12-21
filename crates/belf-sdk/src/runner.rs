@@ -5,6 +5,7 @@ use std::process::Command;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::languages;
 use crate::{
     ManifestLoadError, ModuleManifest, ValidationLevel, ValidationReport, render_human_report,
     validate_module,
@@ -89,17 +90,10 @@ pub fn run_declared_tests(module_root: &Path) -> Result<TestRunReport, RunnerErr
 }
 
 pub fn doctor() -> DoctorReport {
-    let tools = [
-        ("cargo", &["--version"][..]),
-        ("rustc", &["--version"][..]),
-        ("node", &["--version"][..]),
-        ("npm", &["--version"][..]),
-        ("dotnet", &["--version"][..]),
-        ("go", &["version"][..]),
-    ]
-    .into_iter()
-    .map(|(name, arguments)| inspect_tool(name, arguments))
-    .collect();
+    let tools = languages::all()
+        .flat_map(|pack| pack.toolchain)
+        .map(|tool| inspect_tool(tool.name, tool.version_arguments))
+        .collect();
     DoctorReport { tools }
 }
 
