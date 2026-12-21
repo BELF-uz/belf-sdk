@@ -24,10 +24,12 @@ pub(super) static PACK: LanguagePack = LanguagePack {
         Tool {
             name: "cargo",
             version_arguments: &["--version"],
+            windows_alternatives: &[],
         },
         Tool {
             name: "rustc",
             version_arguments: &["--version"],
+            windows_alternatives: &[],
         },
     ],
     binding: Some(Binding {

@@ -13,6 +13,7 @@ mod csharp;
 mod go;
 mod java;
 mod json;
+mod kotlin;
 mod python;
 mod rust;
 mod typescript;
@@ -30,6 +31,7 @@ static PACKS: &[&LanguagePack] = &[
     &go::PACK,
     &python::PACK,
     &java::PACK,
+    &kotlin::PACK,
     &json::PACK,
 ];
 
@@ -64,12 +66,23 @@ impl LanguagePack {
 pub(crate) struct Tool {
     pub name: &'static str,
     pub version_arguments: &'static [&'static str],
+    /// Commands that stand in for `name` on Windows, where installers do not
+    /// always provide it. They are tried in order after `name` itself, and
+    /// the first that prints a version is used.
+    pub windows_alternatives: &'static [&'static [&'static str]],
 }
 
 pub(crate) struct Binding {
     /// File name inside `contracts/generated`.
     pub file_name: &'static str,
     pub generate: fn(&ModuleManifest, &ModuleContract, &str) -> String,
+}
+
+/// The tool a test command names as its program, if a pack declares it.
+pub(crate) fn tool(name: &str) -> Option<&'static Tool> {
+    all()
+        .flat_map(|pack| pack.toolchain)
+        .find(|tool| tool.name == name)
 }
 
 /// A module referenced from source: `owner` is the module ID and `path` the

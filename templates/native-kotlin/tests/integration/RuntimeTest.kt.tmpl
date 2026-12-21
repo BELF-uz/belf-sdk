@@ -1,0 +1,32 @@
+package uz.belf.modules.{{flat_id}}.tests.integration
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import uz.belf.modules.{{flat_id}}.runtime.Protocol
+import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service
+
+class RuntimeTest {
+    @Test
+    fun answersHealthRequests() {
+        val response = Protocol.handle(Protocol.healthRequest())
+        assertEquals({{pascal_id}}Service.MODULE_ID, Protocol.text(response, "moduleId"))
+        assertEquals("health-check:result", Protocol.text(response, "messageId"))
+        assertEquals("ok", Protocol.status(response))
+    }
+
+    @Test
+    fun rejectsRequestsItDoesNotHandle() {
+        val request = JsonObject(Protocol.healthRequest() + ("kind" to JsonPrimitive("command")))
+        assertFailsWith<IllegalArgumentException> { Protocol.handle(request) }
+    }
+
+    @Test
+    fun serviceDescribesTheModuleForAnOrganization() {
+        val description = {{pascal_id}}Service.describe("org-1")
+        assertEquals("{{module_id}}", description.moduleId)
+        assertEquals("org-1", description.organizationId)
+    }
+}

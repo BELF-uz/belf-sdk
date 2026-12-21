@@ -50,8 +50,8 @@ legacy URLs can differ from the canonical ID.
 - `native`: an out-of-process native module. C# by default; `--language rust`
   creates a Cargo package and `--language go` a Go module, each building one
   executable at `bin/<id>`; `--language python` creates a standard-library
-  Python module and `--language java` a Maven project that builds
-  `bin/<id>.jar`.
+  Python module, and `--language java` or `--language kotlin` a Maven project
+  that builds `bin/<id>.jar`.
 - `wasm`: minimal Rust WASM service shell.
 - `integration`: JSON descriptor for a remote integration.
 
@@ -92,7 +92,7 @@ Run generation after every manifest or contract change:
 belf module generate
 ```
 
-Generated TypeScript, C#, Rust, Go, Python, and Java bindings are safe to
+Generated TypeScript, C#, Rust, Go, Python, Java, and Kotlin bindings are safe to
 commit and must not be edited. Their source hash lets CI prove which canonical
 contract produced them.
 
@@ -136,8 +136,8 @@ TypeScript imports use only:
 import type * as MessagingContracts from "@belf-module/messaging/contracts";
 ```
 
-Equivalent generated aliases exist for C#, Rust, Go, and Python. Java names
-another module's contracts by its package, `uz.belf.modules.<id without '-'>`. Never import a foreign
+Equivalent generated aliases exist for C#, Rust, Go, and Python. Java and
+Kotlin name another module's contracts by its package, `uz.belf.modules.<id without '-'>`. Never import a foreign
 service, adapter, migration, frontend file, or table. Reactions that do not need
 a synchronous response use events instead of direct calls.
 
@@ -245,7 +245,7 @@ Module Protocol v1. It needs:
 5. declared test commands;
 6. packaging of its runtime entrypoint.
 
-TypeScript, C#, Rust, Go, Python, and Java satisfy these for their runtimes. In the SDK, each
+TypeScript, C#, Rust, Go, Python, Java, and Kotlin satisfy these for their runtimes. In the SDK, each
 language is one pack in `crates/belf-sdk/src/languages/`: its scaffold templates
 per runtime, the files `belf module add` writes, the contract binding generator,
 import-boundary rules, source extensions, build directories, and the toolchain

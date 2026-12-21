@@ -1,0 +1,30 @@
+package uz.belf.modules.{{flat_id}}.runtime
+
+import kotlin.system.exitProcess
+import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service
+
+/**
+ * Runs the {{module_id}} module as a Module Protocol v1 process: one JSON envelope
+ * per line on stdin, one response per line on stdout.
+ */
+fun main(args: Array<String>) {
+    if ("--self-test" in args || "--health" in args) {
+        val response = Protocol.handle(Protocol.healthRequest())
+        if (Protocol.text(response, "moduleId") != {{pascal_id}}Service.MODULE_ID ||
+            Protocol.status(response) != "ok"
+        ) {
+            System.err.println("runtime self-test failed")
+            exitProcess(1)
+        }
+        println(Protocol.encode(response))
+        return
+    }
+
+    for (line in generateSequence(::readlnOrNull)) {
+        if (line.isBlank()) {
+            continue
+        }
+        println(Protocol.encode(Protocol.handle(Protocol.decode(line))))
+        System.out.flush()
+    }
+}

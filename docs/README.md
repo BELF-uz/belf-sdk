@@ -78,8 +78,8 @@ behavior.
 ## Current v1 scope
 
 Production scaffolds cover TypeScript full-stack/backend/frontend modules and
-C#, Rust, Go, Python, and Java native modules. Minimal Rust WASM and JSON integration presets
-are also available. Canonical contracts generate TypeScript, C#, Rust, Go, Python, and Java bindings,
+C#, Rust, Go, Python, Java, and Kotlin native modules. Minimal Rust WASM and JSON integration presets
+are also available. Canonical contracts generate TypeScript, C#, Rust, Go, Python, Java, and Kotlin bindings,
 so a new runtime can be added without changing the manifest or protocol.
 
 Marketplace signing, remote attestation, database execution, and host-specific

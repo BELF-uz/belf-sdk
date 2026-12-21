@@ -583,7 +583,7 @@ fn wasm_rust_modules_still_refuse_source_resources() {
 }
 
 #[test]
-fn python_and_java_adapters_are_recorded_under_their_file_names() {
+fn python_and_jvm_adapters_are_recorded_under_their_file_names() {
     for (language, route, handler, job, files) in [
         (
             "python",
@@ -613,6 +613,21 @@ fn python_and_java_adapters_are_recorded_under_their_file_names() {
                 "adapters/events/BillingSyncPaymentReceivedHandler.java",
                 "services/BillingSyncNightlyExportJobService.java",
                 "adapters/jobs/BillingSyncNightlyExportJob.java",
+            ],
+        ),
+        (
+            "kotlin",
+            "adapters/http/BillingSyncListInvoicesRoute",
+            "adapters/events/BillingSyncPaymentReceivedHandler",
+            "adapters/jobs/BillingSyncNightlyExportJob",
+            [
+                "services/BillingSyncListInvoicesService.kt",
+                "adapters/http/BillingSyncListInvoicesRoute.kt",
+                "services/BillingSyncInvoicePaidPublisher.kt",
+                "services/BillingSyncPaymentReceivedHandlerService.kt",
+                "adapters/events/BillingSyncPaymentReceivedHandler.kt",
+                "services/BillingSyncNightlyExportJobService.kt",
+                "adapters/jobs/BillingSyncNightlyExportJob.kt",
             ],
         ),
     ] {

@@ -26,6 +26,9 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     toolchain: &[Tool {
         name: "python3",
         version_arguments: &["--version"],
+        // The python.org installer provides `py` and `python`; `python3` is
+        // often only the Microsoft Store stub there.
+        windows_alternatives: &[&["py", "-3"], &["python"]],
     }],
     binding: Some(Binding {
         file_name: "contracts.py",

@@ -26,10 +26,12 @@ pub(super) static PACK: LanguagePack = LanguagePack {
         Tool {
             name: "java",
             version_arguments: &["--version"],
+            windows_alternatives: &[],
         },
         Tool {
             name: "mvn",
             version_arguments: &["--version"],
+            windows_alternatives: &[],
         },
     ],
     binding: Some(Binding {
@@ -85,19 +87,19 @@ pub(super) static PACK: LanguagePack = LanguagePack {
 };
 
 /// `billing-sync`, `list-invoices`, `route` → `BillingSyncListInvoicesRoute`.
-fn file_stem(module_id: &str, name: &str, role: &str) -> String {
+pub(super) fn file_stem(module_id: &str, name: &str, role: &str) -> String {
     format!("{}{}{}", pascal(module_id), pascal(name), pascal(role))
 }
 
 /// The Java package of a module: `uz.belf.modules.<id without '-'>`.
-fn package(module_id: &str) -> String {
+pub(super) fn package(module_id: &str) -> String {
     format!("uz.belf.modules.{}", module_id.replace('-', ""))
 }
 
 /// Java names a module by package, `uz.belf.modules.<id without '-'>`, so the
 /// package is mapped back to a known module ID. A package that matches none
 /// of them is reported as `unknown-java-module`.
-fn scan_imports(source: &str, modules: &[&str]) -> Vec<ImportReference> {
+pub(super) fn scan_imports(source: &str, modules: &[&str]) -> Vec<ImportReference> {
     static IMPORT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\buz\.belf\.modules\.(?P<module>[a-z][a-z0-9]*)\.(?P<path>[a-z][a-z0-9]*)")
             .expect("Java module import regex is valid")
@@ -211,12 +213,23 @@ fn job(names: &ResourceNames<'_>) -> ResourceFiles {
 }
 
 /// Records nested in a `Contracts` class. Components keep the contract's
-/// camel-case names, so Jackson maps them without annotations; each record
-/// also gets a `withX` copy method per component.
+/// camel-case names, so Jackson maps them without annotations; a component
+/// renamed from a keyword is annotated with its JSON name. Each record also
+/// gets a `withX` copy method per component.
 fn generate(_manifest: &ModuleManifest, contract: &ModuleContract, source_hash: &str) -> String {
+    let renamed = contract
+        .types
+        .values()
+        .flat_map(|definition| definition.fields.keys())
+        .any(|field_name| identifier(field_name) != *field_name);
+    let annotation_import = if renamed {
+        "import com.fasterxml.jackson.annotation.JsonProperty;\n"
+    } else {
+        ""
+    };
     let mut output = commented_header("//", source_hash);
     output.push_str(&format!(
-        "package {}.contracts;\n\nimport java.util.List;\nimport java.util.Map;\n\npublic final class Contracts {{\n    public static final String MODULE_ID = \"{}\";\n\n    private Contracts() {{}}\n",
+        "package {}.contracts;\n\n{annotation_import}import java.util.List;\nimport java.util.Map;\n\npublic final class Contracts {{\n    public static final String MODULE_ID = \"{}\";\n\n    private Contracts() {{}}\n",
         package(contract.module_id.as_str()),
         contract.module_id
     ));
@@ -227,9 +240,17 @@ fn generate(_manifest: &ModuleManifest, contract: &ModuleContract, source_hash: 
             .iter()
             .map(|(field_name, field)| (identifier(field_name), field_type(field)))
             .collect::<Vec<_>>();
-        let parameters = components
-            .iter()
-            .map(|(identifier, kind)| format!("{kind} {identifier}"))
+        let parameters = definition
+            .fields
+            .keys()
+            .zip(&components)
+            .map(|(field_name, (identifier, kind))| {
+                if identifier == field_name {
+                    format!("{kind} {identifier}")
+                } else {
+                    format!("@JsonProperty(\"{field_name}\") {kind} {identifier}")
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         if components.is_empty() {
@@ -323,7 +344,8 @@ fn boxed_type(kind: ContractType) -> &'static str {
 }
 
 /// A contract field name is already a Java identifier unless it is a
-/// keyword; a keyword gets a trailing `_`, which also becomes its JSON name.
+/// keyword; a keyword gets a trailing `_` and keeps its name in JSON through
+/// `@JsonProperty`.
 fn identifier(value: &str) -> String {
     if matches!(
         value,

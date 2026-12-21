@@ -1,0 +1,63 @@
+package uz.belf.modules.{{flat_id}}.runtime
+
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service
+
+/** Module Protocol v1 handling for the stdio runtime. */
+object Protocol {
+    /** The JSON format the runtime reads and writes envelopes with. */
+    val json: Json = Json
+
+    /** Answers one Module Protocol v1 request envelope. */
+    fun handle(envelope: JsonObject): JsonObject {
+        val version = (envelope["protocolVersion"] as? JsonPrimitive)?.int
+        require(version == 1 && text(envelope, "kind") == "health") {
+            "runtime accepts a Module Protocol v1 health request"
+        }
+        return envelope("${text(envelope, "messageId")}:result") {
+            putJsonObject("payload") { put("status", "ok") }
+        }
+    }
+
+    /** The request a host sends to check that the module is ready. */
+    fun healthRequest(): JsonObject = envelope("health-check") { putJsonObject("payload") {} }
+
+    fun decode(line: String): JsonObject = json.parseToJsonElement(line).jsonObject
+
+    fun encode(envelope: JsonElement): String = json.encodeToString(JsonElement.serializer(), envelope)
+
+    /** A string member of [envelope], or `null`. */
+    fun text(envelope: JsonObject, name: String): String? =
+        (envelope[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    /** The `payload.status` of a response, or `null`. */
+    fun status(response: JsonObject): String? =
+        (response["payload"] as? JsonObject)?.get("status")?.jsonPrimitive?.content
+
+    private fun envelope(
+        messageId: String,
+        payload: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+    ): JsonObject = buildJsonObject {
+        put("protocolVersion", 1)
+        put("messageId", messageId)
+        put("moduleId", {{pascal_id}}Service.MODULE_ID)
+        put("organizationId", JsonNull)
+        put("kind", "health")
+        put("name", "${{{pascal_id}}Service.MODULE_ID}.health")
+        put("timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString())
+        put("idempotencyKey", JsonNull)
+        payload()
+    }
+}

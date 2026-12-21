@@ -1,0 +1,12 @@
+package uz.belf.modules.{{flat_id}}.services
+
+/** Business logic of the {{module_id}} module. */
+object {{pascal_id}}Service {
+    /** The immutable BELF module ID. */
+    const val MODULE_ID = "{{module_id}}"
+
+    /** The module identity for one organization. */
+    data class Description(val moduleId: String, val organizationId: String)
+
+    fun describe(organizationId: String): Description = Description(MODULE_ID, organizationId)
+}

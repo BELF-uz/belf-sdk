@@ -89,6 +89,21 @@ fn java_native_module_completes_the_cli_workflow() {
     );
 }
 
+#[test]
+fn kotlin_native_module_completes_the_cli_workflow() {
+    if missing("java", &["--version"]) || missing("mvn", &["--version"]) {
+        return;
+    }
+    native_workflow(
+        "kotlin",
+        write_kotlin_layer_tests,
+        Runtime {
+            entrypoint: "bin/billing-sync.jar",
+            launcher: Some(("java", &["-jar"])),
+        },
+    );
+}
+
 fn missing(tool: &str, arguments: &[&str]) -> bool {
     let missing = ProcessCommand::new(tool).args(arguments).output().is_err();
     if missing {
@@ -264,6 +279,22 @@ fn write_java_layer_tests(root: &Path) {
             root.join("tests").join(layer).join(format!("{class}.java")),
             format!(
                 "package uz.belf.modules.billingsync.tests.{layer};\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\nimport uz.belf.modules.billingsync.services.BillingSyncService;\n\nclass {class} {{\n    @Test\n    void boundaryIsCovered() {{\n        assertEquals(\"billing-sync\", BillingSyncService.MODULE_ID);\n    }}\n}}\n"
+            ),
+        )
+        .unwrap();
+    }
+}
+
+fn write_kotlin_layer_tests(root: &Path) {
+    for (layer, class) in [
+        ("contracts", "ContractsBoundaryTest"),
+        ("permissions", "PermissionsBoundaryTest"),
+        ("events", "EventsBoundaryTest"),
+    ] {
+        fs::write(
+            root.join("tests").join(layer).join(format!("{class}.kt")),
+            format!(
+                "package uz.belf.modules.billingsync.tests.{layer}\n\nimport kotlin.test.Test\nimport kotlin.test.assertEquals\nimport uz.belf.modules.billingsync.services.BillingSyncService\n\nclass {class} {{\n    @Test\n    fun boundaryIsCovered() {{\n        assertEquals(\"billing-sync\", BillingSyncService.MODULE_ID)\n    }}\n}}\n"
             ),
         )
         .unwrap();

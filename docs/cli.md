@@ -41,7 +41,7 @@ Presets and their v1 language/runtime defaults:
 | `fullstack` | TypeScript | Node | yes |
 | `backend` | TypeScript | Node | no |
 | `frontend` | TypeScript | Node | yes |
-| `native` | C# (default), Rust, Go, Python, Java | native process | no |
+| `native` | C# (default), Rust, Go, Python, Java, Kotlin | native process | no |
 | `wasm` | Rust | WASM | no |
 | `integration` | JSON descriptor | remote | no |
 
@@ -51,7 +51,8 @@ lists the languages the preset supports.
 
 Each native language declares how the host starts the module. Rust and Go
 build a single executable at `bin/<id>`, which `belf module package` stores with
-execute permission. C#, Python, and Java run under a runtime the host provides:
+execute permission. C#, Python, Java, and Kotlin run under a runtime the host
+provides:
 
 | Language | Entrypoint | Host runs | Project files | Declared test commands |
 | --- | --- | --- | --- | --- |
@@ -60,16 +61,29 @@ execute permission. C#, Python, and Java run under a runtime the host provides:
 | Go | `bin/<id>` | the entrypoint | `go.mod`, `runtime/main.go` | `go vet`, `go test`, `go build -o bin/<id>`, then the runtime self-test |
 | Python | `runtime/main.py` | `python3 <entrypoint>` | `pyproject.toml`, `runtime/main.py` | `unittest` discovery of `*_test.py`, then the runtime self-test |
 | Java | `bin/<id>.jar` | `java -jar <entrypoint>` | `pom.xml`, `runtime/Main.java` | `mvn verify`, which tests and builds the jar, then the runtime self-test |
+| Kotlin | `bin/<id>.jar` | `java -jar <entrypoint>` | `pom.xml`, `runtime/Main.kt` | `mvn verify`, which tests and builds the jar, then the runtime self-test |
 
 Python 3.10 or later and Java 21 or later are required. The Python scaffold uses
 only the standard library. The Java jar bundles its dependencies (Jackson for
-the protocol runtime); Maven downloads them on the first build.
+the protocol runtime). The Kotlin jar bundles the Kotlin standard library and
+kotlinx.serialization; Maven downloads the Kotlin compiler, so `kotlinc` is not
+needed.
+
+Maven downloads plugins and dependencies into `~/.m2` on the first build, so the
+first `belf module test` of a Java or Kotlin module needs network access, or a
+mirror configured in `~/.m2/settings.xml`. To prepare a machine that builds
+offline, run `mvn dependency:go-offline` once in the module; later builds use
+the local repository.
+
+On Windows, a declared test command whose program is `python3` runs under
+`python3`, `py -3`, or `python`, whichever answers first; `belf doctor` reports
+which one it found. A host follows the same order to start a Python module.
 
 Python imports modules by file name and a public Java class must match its file
-name, so these languages name source files differently. `belf module add route
+name, so these languages name source files differently; Kotlin follows Java. `belf module add route
 list-invoices` in `billing-sync` writes
 `adapters/http/billing_sync_list_invoices_route.py` in Python and
-`adapters/http/BillingSyncListInvoicesRoute.java` in Java, and records that
+`adapters/http/BillingSyncListInvoicesRoute.java` in Java (`.kt` in Kotlin), and records that
 path in the manifest. Each Python test layer is a package with an
 `__init__.py`, which `unittest` discovery requires.
 
@@ -88,6 +102,7 @@ belf module new billing-sync --preset native --language rust
 belf module new payroll-export --preset native --language go
 belf module new risk-scoring --preset native --language python
 belf module new ledger-sync --preset native --language java
+belf module new fleet-tracking --preset native --language kotlin
 mkdir audit-export && cd audit-export
 belf module new audit-export --preset integration --in-place
 ```
@@ -97,8 +112,8 @@ belf module new audit-export --preset integration --in-place
 Supported kinds are `route`, `permission`, `event`, `handler`, `job`,
 `migration`, `rpc`, `page`, and `translation`. Source files for `route`,
 `event`, `handler`, and `job` are written in the module's runtime language:
-TypeScript, C#, Rust, Go, Python, or Java. WASM and JSON integration modules
-accept only the kinds that write no source code.
+TypeScript, C#, Rust, Go, Python, Java, or Kotlin. WASM and JSON integration
+modules accept only the kinds that write no source code.
 
 ```bash
 belf module add route list-events
@@ -133,8 +148,13 @@ Resource effects:
 ## `belf module generate`
 
 Validates the manifest and canonical contract, then generates TypeScript, C#,
-Rust, Go, Python, and Java bindings plus `generation.json`. Output is deterministic and may be
-regenerated at any time.
+Rust, Go, Python, Java, and Kotlin bindings plus `generation.json`. Output is
+deterministic and may be regenerated at any time.
+
+Generated names keep the contract's JSON names. A field named after a language
+keyword keeps its JSON name too: Java and Python suffix the identifier with `_`
+(`class_`), with `@JsonProperty("class")` in Java, and Kotlin quotes it in
+backticks.
 
 ```bash
 belf module generate
@@ -218,7 +238,7 @@ than maintaining handwritten module lists.
 ## `belf doctor`
 
 Reports availability and version output for `cargo`, `rustc`, `node`, `npm`,
-`dotnet`, and `go`:
+`dotnet`, `go`, `python3`, `java`, and `mvn`:
 
 ```bash
 belf doctor
