@@ -10,6 +10,7 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
+use crate::languages;
 use crate::path_safety::{create_directory_all_without_symlinks, ensure_within, portable_relative};
 use crate::{
     ManifestLoadError, ModuleManifest, ValidationLevel, ValidationReport, render_human_report,
@@ -170,10 +171,9 @@ fn collect_entries(
             return Err(PackageError::Symlink { path: display });
         }
         if file_type.is_dir() {
-            if matches!(
-                entry.file_name().to_string_lossy().as_ref(),
-                ".git" | "target" | "node_modules" | "obj"
-            ) {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == ".git" || languages::is_build_cache_directory(&name) {
                 continue;
             }
             collect_entries(root, &path, archive_path, entries)?;

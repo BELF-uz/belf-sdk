@@ -1,3 +1,4 @@
+use crate::languages;
 use crate::manifest::is_safe_relative_path;
 use crate::{ValidationReport, checks::CheckContext};
 
@@ -79,7 +80,7 @@ pub(crate) fn check(context: &CheckContext<'_>, report: &mut ValidationReport) {
 fn entrypoint_exists(context: &CheckContext<'_>, logical_path: &str) -> bool {
     is_safe_relative_path(logical_path)
         && (context.root.join(logical_path).is_file()
-            || ["ts", "js", "cs", "rs", "go"].iter().any(|extension| {
+            || languages::entrypoint_extensions().any(|extension| {
                 context
                     .root
                     .join(format!("{logical_path}.{extension}"))

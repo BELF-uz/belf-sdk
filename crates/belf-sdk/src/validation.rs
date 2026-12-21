@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::checks::{CheckContext, SourceFile};
+use crate::languages;
 use crate::{DiagnosticSeverity, ModuleContract, ModuleManifest, ValidationReport};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -208,10 +209,11 @@ fn collect_files(
         if file_type.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if matches!(
-                name.as_ref(),
-                ".git" | "target" | "node_modules" | "bin" | "obj" | "dist"
-            ) {
+            // `bin` and `dist` hold the built runtime entrypoint: packaged,
+            // but not source to check.
+            if matches!(name.as_ref(), ".git" | "bin" | "dist")
+                || languages::is_build_cache_directory(&name)
+            {
                 continue;
             }
             collect_files(root, &path, files, report);
