@@ -1,0 +1,16 @@
+package uz.belf.modules.{{flat_id}}.services;
+
+/** Business logic of the {{module_id}} module. */
+public final class {{pascal_id}}Service {
+    /** The immutable BELF module ID. */
+    public static final String MODULE_ID = "{{module_id}}";
+
+    /** The module identity for one organization. */
+    public record Description(String moduleId, String organizationId) {}
+
+    private {{pascal_id}}Service() {}
+
+    public static Description describe(String organizationId) {
+        return new Description(MODULE_ID, organizationId);
+    }
+}

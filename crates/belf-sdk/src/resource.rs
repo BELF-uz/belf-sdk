@@ -155,7 +155,7 @@ pub fn add_resource(
                 return Err(ResourceError::AlreadyExists { logical_id });
             }
             ensure_permission(&mut manifest, &logical_id);
-            let handler = format!("adapters/http/{}-{resource_name}-route", module_id);
+            let handler = handler_path(&manifest, "adapters/http", resource_name, "route")?;
             manifest.routes.push(RouteManifest {
                 id: logical_id.clone(),
                 method: "POST".to_owned(),
@@ -248,7 +248,7 @@ pub fn add_resource(
             }
             manifest.events.subscribes.push(SubscribedEventManifest {
                 id: logical_id.clone(),
-                handler: format!("adapters/events/{}-{file_slug}-handler", module_id),
+                handler: handler_path(&manifest, "adapters/events", &file_slug, "handler")?,
                 idempotent: true,
             });
             plan_source_files(&mut plan, &manifest, &file_slug, |templates| {
@@ -263,7 +263,7 @@ pub fn add_resource(
             manifest.jobs.push(JobManifest {
                 id: logical_id.clone(),
                 schedule: "0 9 * * *".to_owned(),
-                handler: format!("adapters/jobs/{}-{resource_name}-job", module_id),
+                handler: handler_path(&manifest, "adapters/jobs", resource_name, "job")?,
             });
             plan_source_files(&mut plan, &manifest, resource_name, |templates| {
                 templates.job
@@ -432,6 +432,28 @@ fn plan_route_contract(
     )
 }
 
+/// The writers for the module's runtime language and kind.
+fn source_templates(
+    manifest: &ModuleManifest,
+) -> Result<&'static ResourceTemplates, ResourceError> {
+    let language = manifest.runtime.language.as_str();
+    languages::target(language, &manifest.runtime.kind)
+        .and_then(|target| target.resources.as_ref())
+        .ok_or_else(|| ResourceError::UnsupportedRuntime(language.to_owned()))
+}
+
+/// The extensionless manifest path of an adapter, named the way the module's
+/// language names its files.
+fn handler_path(
+    manifest: &ModuleManifest,
+    directory: &str,
+    name: &str,
+    role: &str,
+) -> Result<String, ResourceError> {
+    let stem = (source_templates(manifest)?.file_stem)(manifest.id.as_str(), name, role);
+    Ok(format!("{directory}/{stem}"))
+}
+
 /// Plans the source files a language pack writes for a route, event, handler
 /// or job of the module's runtime language and kind.
 fn plan_source_files(
@@ -440,10 +462,7 @@ fn plan_source_files(
     name: &str,
     select: fn(&ResourceTemplates) -> ResourceWriter,
 ) -> Result<(), ResourceError> {
-    let language = manifest.runtime.language.as_str();
-    let templates = languages::target(language, &manifest.runtime.kind)
-        .and_then(|target| target.resources.as_ref())
-        .ok_or_else(|| ResourceError::UnsupportedRuntime(language.to_owned()))?;
+    let templates = source_templates(manifest)?;
     let names = ResourceNames::new(manifest.id.as_str(), name);
     let files = select(templates)(&names);
     for file in files.create {

@@ -581,3 +581,61 @@ fn wasm_rust_modules_still_refuse_source_resources() {
     );
     assert_eq!(snapshot(&root), before);
 }
+
+#[test]
+fn python_and_java_adapters_are_recorded_under_their_file_names() {
+    for (language, route, handler, job, files) in [
+        (
+            "python",
+            "adapters/http/billing_sync_list_invoices_route",
+            "adapters/events/billing_sync_payment_received_handler",
+            "adapters/jobs/billing_sync_nightly_export_job",
+            [
+                "services/billing_sync_list_invoices_service.py",
+                "adapters/http/billing_sync_list_invoices_route.py",
+                "services/billing_sync_invoice_paid_publisher.py",
+                "services/billing_sync_payment_received_handler_service.py",
+                "adapters/events/billing_sync_payment_received_handler.py",
+                "services/billing_sync_nightly_export_job_service.py",
+                "adapters/jobs/billing_sync_nightly_export_job.py",
+            ],
+        ),
+        (
+            "java",
+            "adapters/http/BillingSyncListInvoicesRoute",
+            "adapters/events/BillingSyncPaymentReceivedHandler",
+            "adapters/jobs/BillingSyncNightlyExportJob",
+            [
+                "services/BillingSyncListInvoicesService.java",
+                "adapters/http/BillingSyncListInvoicesRoute.java",
+                "services/BillingSyncInvoicePaidPublisher.java",
+                "services/BillingSyncPaymentReceivedHandlerService.java",
+                "adapters/events/BillingSyncPaymentReceivedHandler.java",
+                "services/BillingSyncNightlyExportJobService.java",
+                "adapters/jobs/BillingSyncNightlyExportJob.java",
+            ],
+        ),
+    ] {
+        let temp = TestDirectory::new(language);
+        let root = scaffold_native(&temp, "billing-sync", language);
+
+        add_resource(&root, ResourceKind::Route, "list-invoices").unwrap();
+        add_resource(&root, ResourceKind::Event, "invoice-paid").unwrap();
+        add_resource(&root, ResourceKind::Handler, "payment-received").unwrap();
+        add_resource(&root, ResourceKind::Job, "nightly-export").unwrap();
+
+        for relative in files {
+            assert!(
+                root.join(relative).is_file(),
+                "{language}: missing {relative}"
+            );
+        }
+        let manifest = ModuleManifest::load(&root.join("belf.module.yaml")).unwrap();
+        assert_eq!(manifest.routes[0].handler, route, "{language}");
+        assert_eq!(manifest.events.subscribes[0].handler, handler, "{language}");
+        assert_eq!(manifest.jobs[0].handler, job, "{language}");
+
+        let report = belf_sdk::validate_module(&root, belf_sdk::ValidationLevel::Validate);
+        assert!(report.is_valid(), "{language}: {:?}", report.diagnostics);
+    }
+}

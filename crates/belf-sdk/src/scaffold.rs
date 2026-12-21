@@ -453,6 +453,8 @@ fn render(template: &str, names: &DerivedNames, display_name: &str, pascal_id: &
         .replace("{{module_id}}", &names.registry_key)
         .replace("{{display_name}}", display_name)
         .replace("{{pascal_id}}", pascal_id)
+        .replace("{{snake_id}}", &names.registry_key.replace('-', "_"))
+        .replace("{{flat_id}}", &names.registry_key.replace('-', ""))
         .replace("{{sql_prefix}}", &names.sql_prefix)
         .replace("{{storage_prefix}}", &names.storage_prefix)
         .replace("{{css_prefix}}", &names.css_prefix)

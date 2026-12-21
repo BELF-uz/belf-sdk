@@ -41,7 +41,7 @@ Presets and their v1 language/runtime defaults:
 | `fullstack` | TypeScript | Node | yes |
 | `backend` | TypeScript | Node | no |
 | `frontend` | TypeScript | Node | yes |
-| `native` | C# (default), Rust, Go | native process | no |
+| `native` | C# (default), Rust, Go, Python, Java | native process | no |
 | `wasm` | Rust | WASM | no |
 | `integration` | JSON descriptor | remote | no |
 
@@ -49,15 +49,29 @@ Presets and their v1 language/runtime defaults:
 used. An unsupported combination fails before files are written and the error
 lists the languages the preset supports.
 
-Native Rust and Go modules build a single executable at `bin/<id>`, which
-`belf module test` produces and `belf module package` stores with execute
-permission:
+Each native language declares how the host starts the module. Rust and Go
+build a single executable at `bin/<id>`, which `belf module package` stores with
+execute permission. C#, Python, and Java run under a runtime the host provides:
 
-| Language | Project files | Declared test commands |
-| --- | --- | --- |
-| C# | `Belf.<Id>.Module.csproj`, `Program.cs` | `dotnet build`, then the runtime self-test |
-| Rust | `Cargo.toml`, `runtime/lib.rs`, `runtime/main.rs` | `cargo test`, the runtime self-test, then `cargo install` into `bin/` |
-| Go | `go.mod`, `runtime/main.go` | `go vet`, `go test`, `go build -o bin/<id>`, then the runtime self-test |
+| Language | Entrypoint | Host runs | Project files | Declared test commands |
+| --- | --- | --- | --- | --- |
+| C# | `bin/Belf.<Id>.Module.dll` | `dotnet <entrypoint>` | `Belf.<Id>.Module.csproj`, `Program.cs` | `dotnet build`, then the runtime self-test |
+| Rust | `bin/<id>` | the entrypoint | `Cargo.toml`, `runtime/lib.rs`, `runtime/main.rs` | `cargo test`, the runtime self-test, then `cargo install` into `bin/` |
+| Go | `bin/<id>` | the entrypoint | `go.mod`, `runtime/main.go` | `go vet`, `go test`, `go build -o bin/<id>`, then the runtime self-test |
+| Python | `runtime/main.py` | `python3 <entrypoint>` | `pyproject.toml`, `runtime/main.py` | `unittest` discovery of `*_test.py`, then the runtime self-test |
+| Java | `bin/<id>.jar` | `java -jar <entrypoint>` | `pom.xml`, `runtime/Main.java` | `mvn verify`, which tests and builds the jar, then the runtime self-test |
+
+Python 3.10 or later and Java 21 or later are required. The Python scaffold uses
+only the standard library. The Java jar bundles its dependencies (Jackson for
+the protocol runtime); Maven downloads them on the first build.
+
+Python imports modules by file name and a public Java class must match its file
+name, so these languages name source files differently. `belf module add route
+list-invoices` in `billing-sync` writes
+`adapters/http/billing_sync_list_invoices_route.py` in Python and
+`adapters/http/BillingSyncListInvoicesRoute.java` in Java, and records that
+path in the manifest. Each Python test layer is a package with an
+`__init__.py`, which `unittest` discovery requires.
 
 Rust compiles only the files declared with `mod`, so `belf module add` appends a
 `#[path = "..."] pub mod ...;` declaration to `runtime/lib.rs` for each Rust file
@@ -72,6 +86,8 @@ belf module new calendar
 belf module new employee-monitoring --preset native
 belf module new billing-sync --preset native --language rust
 belf module new payroll-export --preset native --language go
+belf module new risk-scoring --preset native --language python
+belf module new ledger-sync --preset native --language java
 mkdir audit-export && cd audit-export
 belf module new audit-export --preset integration --in-place
 ```
@@ -81,8 +97,8 @@ belf module new audit-export --preset integration --in-place
 Supported kinds are `route`, `permission`, `event`, `handler`, `job`,
 `migration`, `rpc`, `page`, and `translation`. Source files for `route`,
 `event`, `handler`, and `job` are written in the module's runtime language:
-TypeScript, C#, Rust, or Go. WASM and JSON integration modules accept only the
-kinds that write no source code.
+TypeScript, C#, Rust, Go, Python, or Java. WASM and JSON integration modules
+accept only the kinds that write no source code.
 
 ```bash
 belf module add route list-events
@@ -117,7 +133,7 @@ Resource effects:
 ## `belf module generate`
 
 Validates the manifest and canonical contract, then generates TypeScript, C#,
-Rust, and Go bindings plus `generation.json`. Output is deterministic and may be
+Rust, Go, Python, and Java bindings plus `generation.json`. Output is deterministic and may be
 regenerated at any time.
 
 ```bash

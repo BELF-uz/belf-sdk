@@ -9,6 +9,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     source_extensions: &[],
     entrypoint_extensions: &[],
     build_cache_directories: &[],
+    test_file_suffixes: &[],
     toolchain: &[],
     binding: None,
     scan_imports: None,

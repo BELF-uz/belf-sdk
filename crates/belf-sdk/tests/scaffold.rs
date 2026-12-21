@@ -402,11 +402,77 @@ fn native_go_scaffold_declares_the_module_path_used_by_import_checks() {
 #[test]
 fn unsupported_language_lists_the_languages_of_the_preset_runtime() {
     let temp = TestDirectory::new("unsupported-language");
-    let error = scaffold_module(native_options(temp.path(), "billing-sync", "python")).unwrap_err();
+    let error = scaffold_module(native_options(temp.path(), "billing-sync", "kotlin")).unwrap_err();
 
     assert_eq!(
         error.to_string(),
-        "language `python` is not available for preset `native`; supported: `csharp, go, rust`"
+        "language `kotlin` is not available for preset `native`; supported: `csharp, go, java, python, rust`"
     );
     assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn native_python_scaffold_uses_importable_snake_case_files() {
+    let temp = TestDirectory::new("native-python");
+    let result = scaffold_module(native_options(temp.path(), "billing-sync", "python")).unwrap();
+    let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+
+    assert!(manifest.validate().is_valid());
+    assert_eq!(manifest.runtime.kind, "native");
+    assert_eq!(manifest.runtime.language, "python");
+    assert_eq!(manifest.runtime.entrypoint, "runtime/main.py");
+    for relative in [
+        "pyproject.toml",
+        "runtime/main.py",
+        "runtime/protocol.py",
+        "services/billing_sync_service.py",
+        "tests/__init__.py",
+        "tests/contracts/__init__.py",
+        "tests/permissions/__init__.py",
+        "tests/events/__init__.py",
+        "tests/integration/__init__.py",
+        "tests/integration/runtime_test.py",
+    ] {
+        assert!(result.root.join(relative).is_file(), "missing {relative}");
+    }
+    assert!(
+        fs::read_to_string(result.root.join("runtime/main.py"))
+            .unwrap()
+            .contains("from services.billing_sync_service import MODULE_ID")
+    );
+}
+
+#[test]
+fn native_java_scaffold_builds_a_runtime_jar_from_the_module_layout() {
+    let temp = TestDirectory::new("native-java");
+    let result = scaffold_module(native_options(temp.path(), "billing-sync", "java")).unwrap();
+    let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+
+    assert!(manifest.validate().is_valid());
+    assert_eq!(manifest.runtime.language, "java");
+    assert_eq!(manifest.runtime.entrypoint, "bin/billing-sync.jar");
+    assert_eq!(
+        manifest.tests.commands,
+        [
+            "mvn --batch-mode --quiet verify",
+            "java -jar bin/billing-sync.jar --self-test",
+        ]
+    );
+    for relative in [
+        "pom.xml",
+        "runtime/Main.java",
+        "runtime/Protocol.java",
+        "services/BillingSyncService.java",
+        "tests/integration/RuntimeTest.java",
+    ] {
+        assert!(result.root.join(relative).is_file(), "missing {relative}");
+    }
+    let pom = fs::read_to_string(result.root.join("pom.xml")).unwrap();
+    assert!(pom.contains("<artifactId>billing-sync</artifactId>"));
+    assert!(pom.contains("<mainClass>uz.belf.modules.billingsync.runtime.Main</mainClass>"));
+    assert!(
+        fs::read_to_string(result.root.join("services/BillingSyncService.java"))
+            .unwrap()
+            .starts_with("package uz.belf.modules.billingsync.services;\n")
+    );
 }
