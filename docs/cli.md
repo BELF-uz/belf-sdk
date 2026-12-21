@@ -41,18 +41,37 @@ Presets and their v1 language/runtime defaults:
 | `fullstack` | TypeScript | Node | yes |
 | `backend` | TypeScript | Node | no |
 | `frontend` | TypeScript | Node | yes |
-| `native` | C# | native process | no |
+| `native` | C# (default), Rust, Go | native process | no |
 | `wasm` | Rust | WASM | no |
 | `integration` | JSON descriptor | remote | no |
 
-The optional `--language` must currently equal the preset's supported language.
-This makes unsupported combinations fail before files are written.
+`--language` selects one of the preset's languages; without it the default is
+used. An unsupported combination fails before files are written and the error
+lists the languages the preset supports.
+
+Native Rust and Go modules build a single executable at `bin/<id>`, which
+`belf module test` produces and `belf module package` stores with execute
+permission:
+
+| Language | Project files | Declared test commands |
+| --- | --- | --- |
+| C# | `Belf.<Id>.Module.csproj`, `Program.cs` | `dotnet build`, then the runtime self-test |
+| Rust | `Cargo.toml`, `runtime/lib.rs`, `runtime/main.rs` | `cargo test`, the runtime self-test, then `cargo install` into `bin/` |
+| Go | `go.mod`, `runtime/main.go` | `go vet`, `go test`, `go build -o bin/<id>`, then the runtime self-test |
+
+Rust compiles only the files declared with `mod`, so `belf module add` appends a
+`#[path = "..."] pub mod ...;` declaration to `runtime/lib.rs` for each Rust file
+it creates. Cargo runs each `tests/<layer>/main.rs` as a test target. Go needs no
+registration: each directory is a package, and `go test ./...` runs every
+`*_test.go` file.
 
 Examples:
 
 ```bash
 belf module new calendar
 belf module new employee-monitoring --preset native
+belf module new billing-sync --preset native --language rust
+belf module new payroll-export --preset native --language go
 mkdir audit-export && cd audit-export
 belf module new audit-export --preset integration --in-place
 ```
@@ -60,7 +79,10 @@ belf module new audit-export --preset integration --in-place
 ## `belf module add`
 
 Supported kinds are `route`, `permission`, `event`, `handler`, `job`,
-`migration`, `rpc`, `page`, and `translation`.
+`migration`, `rpc`, `page`, and `translation`. Source files for `route`,
+`event`, `handler`, and `job` are written in the module's runtime language:
+TypeScript, C#, Rust, or Go. WASM and JSON integration modules accept only the
+kinds that write no source code.
 
 ```bash
 belf module add route list-events

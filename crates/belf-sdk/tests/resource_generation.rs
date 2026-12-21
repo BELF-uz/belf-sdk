@@ -435,3 +435,149 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     visit(root, root, &mut files);
     files
 }
+
+fn scaffold_native(temp: &TestDirectory, id: &str, language: &str) -> PathBuf {
+    scaffold_module(ScaffoldOptions {
+        module_id: id.to_owned(),
+        preset: Preset::Native,
+        language: Some(language.to_owned()),
+        destination: temp.0.clone(),
+        in_place: false,
+    })
+    .unwrap()
+    .root
+}
+
+#[test]
+fn rust_resources_are_declared_in_the_crate_root() {
+    let temp = TestDirectory::new("rust");
+    let root = scaffold_native(&temp, "billing-sync", "rust");
+
+    add_resource(&root, ResourceKind::Route, "list-invoices").unwrap();
+    add_resource(&root, ResourceKind::Route, "void-invoice").unwrap();
+    add_resource(&root, ResourceKind::Event, "invoice-paid").unwrap();
+    add_resource(&root, ResourceKind::Handler, "payment-received").unwrap();
+    add_resource(&root, ResourceKind::Job, "nightly-export").unwrap();
+
+    let lib = fs::read_to_string(root.join("runtime/lib.rs")).unwrap();
+    for (path, module) in [
+        ("contracts/generated/contracts.rs", "contracts"),
+        (
+            "services/billing-sync-list-invoices-service.rs",
+            "list_invoices_service",
+        ),
+        (
+            "adapters/http/billing-sync-list-invoices-route.rs",
+            "list_invoices_route",
+        ),
+        (
+            "services/billing-sync-void-invoice-service.rs",
+            "void_invoice_service",
+        ),
+        (
+            "services/billing-sync-invoice-paid-publisher.rs",
+            "invoice_paid_publisher",
+        ),
+        (
+            "services/billing-sync-payment-received-handler-service.rs",
+            "payment_received_handler_service",
+        ),
+        (
+            "adapters/events/billing-sync-payment-received-handler.rs",
+            "payment_received_handler",
+        ),
+        (
+            "services/billing-sync-nightly-export-job-service.rs",
+            "nightly_export_job_service",
+        ),
+        (
+            "adapters/jobs/billing-sync-nightly-export-job.rs",
+            "nightly_export_job",
+        ),
+    ] {
+        assert!(
+            root.join(path).is_file() || module == "contracts",
+            "missing {path}"
+        );
+        let declaration = format!("#[path = \"../{path}\"]\npub mod {module};\n");
+        assert_eq!(lib.matches(&declaration).count(), 1, "{declaration}");
+    }
+
+    let route =
+        fs::read_to_string(root.join("adapters/http/billing-sync-list-invoices-route.rs")).unwrap();
+    let organization = route.find("guards.organization(").unwrap();
+    let module = route.find("guards.module_enabled(").unwrap();
+    let permission = route.find("guards.permission(").unwrap();
+    let contract = route.find("guards.contract(").unwrap();
+    assert!(organization < module && module < permission && permission < contract);
+    assert!(route.contains(
+        "use crate::contracts::{BillingSyncListInvoicesInput, BillingSyncListInvoicesResult};"
+    ));
+}
+
+#[test]
+fn go_resources_import_their_own_module_path() {
+    let temp = TestDirectory::new("go");
+    let root = scaffold_native(&temp, "billing-sync", "go");
+
+    add_resource(&root, ResourceKind::Route, "list-invoices").unwrap();
+    add_resource(&root, ResourceKind::Event, "invoice-paid").unwrap();
+    add_resource(&root, ResourceKind::Handler, "payment-received").unwrap();
+    add_resource(&root, ResourceKind::Job, "nightly-export").unwrap();
+
+    for (relative, package) in [
+        ("services/billing-sync-list-invoices-service.go", "services"),
+        (
+            "adapters/http/billing-sync-list-invoices-route.go",
+            "httpadapter",
+        ),
+        (
+            "services/billing-sync-invoice-paid-publisher.go",
+            "services",
+        ),
+        (
+            "services/billing-sync-payment-received-handler-service.go",
+            "services",
+        ),
+        (
+            "adapters/events/billing-sync-payment-received-handler.go",
+            "eventsadapter",
+        ),
+        (
+            "services/billing-sync-nightly-export-job-service.go",
+            "services",
+        ),
+        (
+            "adapters/jobs/billing-sync-nightly-export-job.go",
+            "jobsadapter",
+        ),
+    ] {
+        let source = fs::read_to_string(root.join(relative)).unwrap();
+        assert!(
+            source.starts_with(&format!("package {package}\n")),
+            "{relative}"
+        );
+    }
+    let route =
+        fs::read_to_string(root.join("adapters/http/billing-sync-list-invoices-route.go")).unwrap();
+    assert!(route.contains(
+        "contracts \"github.com/BELF-uz/belf-modules/billing-sync/contracts/generated\""
+    ));
+    assert!(route.contains("return services.ExecuteBillingSyncListInvoices(ctx, input)"));
+    assert!(!root.join("runtime/lib.rs").exists());
+}
+
+#[test]
+fn wasm_rust_modules_still_refuse_source_resources() {
+    let temp = TestDirectory::new("wasm");
+    let root = temp.scaffold("edge-filter", Preset::Wasm);
+    let before = snapshot(&root);
+
+    let error = add_resource(&root, ResourceKind::Route, "filter").unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "resource generation is not available for runtime language `rust`"
+    );
+    assert_eq!(snapshot(&root), before);
+}

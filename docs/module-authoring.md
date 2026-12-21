@@ -47,7 +47,9 @@ legacy URLs can differ from the canonical ID.
 - `fullstack`: TypeScript services, HTTP adapter, and frontend.
 - `backend`: TypeScript services and HTTP adapter without frontend metadata.
 - `frontend`: TypeScript service shell and frontend contribution.
-- `native`: C# project and service for an out-of-process native module.
+- `native`: an out-of-process native module. C# by default; `--language rust`
+  creates a Cargo package and `--language go` a Go module, each building one
+  executable at `bin/<id>`.
 - `wasm`: minimal Rust WASM service shell.
 - `integration`: JSON descriptor for a remote integration.
 
@@ -240,9 +242,15 @@ Module Protocol v1. It needs:
 5. declared test commands;
 6. packaging of its runtime entrypoint.
 
-Go already has generated contract output but no dedicated v1 scaffold. Rust has
-generated bindings and a minimal WASM scaffold. Adding richer templates does not
-change the manifest or protocol.
+TypeScript, C#, Rust, and Go satisfy these for their runtimes. In the SDK, each
+language is one pack in `crates/belf-sdk/src/languages/`: its scaffold templates
+per runtime, the files `belf module add` writes, the contract binding generator,
+import-boundary rules, source extensions, build directories, and the toolchain
+`belf doctor` reports. Adding a language means adding one pack; the manifest and
+protocol do not change.
+
+The WASM preset stays a minimal Rust shell until the host-to-WASM interface is
+defined.
 
 ## Review checklist
 

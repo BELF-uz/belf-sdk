@@ -22,6 +22,6 @@ pub(super) static PACK: LanguagePack = LanguagePack {
         },
         http_adapter: None,
         project: &[],
+        resources: None,
     }],
-    resources: None,
 };

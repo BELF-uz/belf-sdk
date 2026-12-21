@@ -306,16 +306,17 @@ fn generate_staging(
         })?;
     }
 
-    let entrypoint = render(target.entrypoint, &names, &display_name, &pascal_id);
-    let manifest = build_manifest(
-        module_id,
-        preset,
-        language,
-        target,
-        entrypoint,
-        &display_name,
-        &pascal_id,
-    );
+    let runtime = RuntimeManifest {
+        kind: target.kind.to_owned(),
+        language: language.to_owned(),
+        entrypoint: render(target.entrypoint, &names, &display_name, &pascal_id),
+    };
+    let tests = target
+        .test_commands
+        .iter()
+        .map(|command| render(command, &names, &display_name, &pascal_id))
+        .collect();
+    let manifest = build_manifest(module_id, preset, runtime, tests, &display_name, &pascal_id);
     let manifest_report = manifest.validate();
     if !manifest_report.is_valid() {
         return Err(ScaffoldError::InvalidGeneratedManifest {
@@ -373,18 +374,12 @@ fn generate_staging(
 fn build_manifest(
     module_id: &ModuleId,
     preset: Preset,
-    language: &str,
-    target: &RuntimeTarget,
-    entrypoint: String,
+    runtime: RuntimeManifest,
+    tests: Vec<String>,
     display_name: &str,
     pascal_id: &str,
 ) -> ModuleManifest {
     let frontend_enabled = preset.has_frontend();
-    let tests = target
-        .test_commands
-        .iter()
-        .map(|command| (*command).to_owned())
-        .collect();
 
     ModuleManifest {
         schema_version: 1,
@@ -398,11 +393,7 @@ fn build_manifest(
             core: ">=1.0.0, <2.0.0".to_owned(),
             protocol: 1,
         },
-        runtime: RuntimeManifest {
-            kind: target.kind.to_owned(),
-            language: language.to_owned(),
-            entrypoint,
-        },
+        runtime,
         client_requirements: None,
         depends_on: Vec::new(),
         permissions: Vec::new(),
