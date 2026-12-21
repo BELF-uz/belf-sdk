@@ -6,8 +6,8 @@ use super::codegen::{
     header, pascal, pascal_identifier, sorted_commands, sorted_dependencies, sorted_events,
 };
 use super::{
-    Binding, ImportReference, LanguagePack, ResourceNames, ResourceTemplates, RuntimeTarget,
-    SourceFile, Tool,
+    Binding, ImportReference, LanguagePack, ResourceFiles, ResourceNames, ResourceTemplates,
+    RuntimeTarget, SourceFile, Tool,
 };
 use crate::contract::{ContractField, ContractType, ModuleContract};
 use crate::manifest::ModuleManifest;
@@ -30,6 +30,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     runtimes: &[RuntimeTarget {
         kind: "native",
         entrypoint: "bin/Belf.{{pascal_id}}.Module.dll",
+        executable_entrypoint: false,
         test_commands: &[
             "dotnet build --nologo",
             "dotnet run --no-build -- --self-test",
@@ -57,13 +58,13 @@ pub(super) static PACK: LanguagePack = LanguagePack {
                 ),
             },
         ],
+        resources: Some(ResourceTemplates {
+            route,
+            event,
+            handler,
+            job,
+        }),
     }],
-    resources: Some(ResourceTemplates {
-        route,
-        event,
-        handler,
-        job,
-    }),
 };
 
 /// C# names modules by namespace (`Belf.Modules.Calendar.Contracts`), so the
@@ -99,7 +100,7 @@ fn scan_imports(source: &str, modules: &[&str]) -> Vec<ImportReference> {
         .collect()
 }
 
-fn route(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn route(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -120,9 +121,10 @@ fn route(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             ),
         },
     ]
+    .into()
 }
 
-fn event(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn event(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -135,9 +137,10 @@ fn event(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             "namespace Belf.Modules.{module_pascal}.Services;\n\npublic sealed record {type_name}Event(string Id, string Name, string EntityId, string IdempotencyKey);\n\npublic interface I{type_name}EventOutbox\n{{\n    Task PublishAfterCommitAsync({type_name}Event moduleEvent, CancellationToken cancellationToken);\n}}\n\npublic sealed class {type_name}Publisher(I{type_name}EventOutbox outbox)\n{{\n    public Task PublishAsync(string eventId, string entityId, CancellationToken cancellationToken = default) =>\n        outbox.PublishAfterCommitAsync(\n            new {type_name}Event(eventId, \"{module_id}.{name}\", entityId, eventId),\n            cancellationToken);\n}}\n"
         ),
     }]
+    .into()
 }
 
-fn handler(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn handler(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -158,9 +161,10 @@ fn handler(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             ),
         },
     ]
+    .into()
 }
 
-fn job(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn job(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -181,6 +185,7 @@ fn job(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             ),
         },
     ]
+    .into()
 }
 
 fn generate(manifest: &ModuleManifest, contract: &ModuleContract, source_hash: &str) -> String {

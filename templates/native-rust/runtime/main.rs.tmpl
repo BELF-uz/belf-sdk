@@ -1,0 +1,46 @@
+//! Runs the {{module_id}} module as a Module Protocol v1 process: one JSON
+//! envelope per line on stdin, one response per line on stdout.
+
+use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
+
+use belf_module::protocol::{handle_envelope, health_request};
+use belf_module::service::MODULE_ID;
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if arguments
+        .iter()
+        .any(|argument| argument == "--self-test" || argument == "--health")
+    {
+        let response = handle_envelope(&health_request())?;
+        if response["moduleId"] != MODULE_ID || response["payload"]["status"] != "ok" {
+            return Err("runtime self-test failed".to_owned());
+        }
+        println!("{response}");
+        return Ok(());
+    }
+
+    let mut stdout = io::stdout().lock();
+    for line in io::stdin().lock().lines() {
+        let line = line.map_err(|error| error.to_string())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let envelope = serde_json::from_str(&line).map_err(|error| error.to_string())?;
+        let response = handle_envelope(&envelope)?;
+        writeln!(stdout, "{response}").map_err(|error| error.to_string())?;
+        stdout.flush().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}

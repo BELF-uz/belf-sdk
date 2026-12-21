@@ -1,0 +1,53 @@
+// Package protocol answers Module Protocol v1 requests for the
+// {{module_id}} module.
+package protocol
+
+import (
+	"errors"
+	"time"
+
+	"github.com/BELF-uz/belf-modules/{{module_id}}/services"
+)
+
+// Envelope is one Module Protocol v1 message.
+type Envelope struct {
+	ProtocolVersion int            `json:"protocolVersion"`
+	MessageID       string         `json:"messageId"`
+	ModuleID        string         `json:"moduleId"`
+	OrganizationID  *string        `json:"organizationId"`
+	Kind            string         `json:"kind"`
+	Name            string         `json:"name"`
+	Timestamp       string         `json:"timestamp"`
+	IdempotencyKey  *string        `json:"idempotencyKey"`
+	Payload         map[string]any `json:"payload"`
+}
+
+// Handle answers one request envelope.
+func Handle(request Envelope) (Envelope, error) {
+	if request.ProtocolVersion != 1 || request.Kind != "health" {
+		return Envelope{}, errors.New("runtime accepts a Module Protocol v1 health request")
+	}
+	return Envelope{
+		ProtocolVersion: 1,
+		MessageID:       request.MessageID + ":result",
+		ModuleID:        services.ModuleID,
+		Kind:            "health",
+		Name:            services.ModuleID + ".health",
+		Timestamp:       time.Now().UTC().Format(time.RFC3339),
+		Payload:         map[string]any{"status": "ok"},
+	}, nil
+}
+
+// HealthRequest is the request a host sends to check that the module is
+// ready.
+func HealthRequest() Envelope {
+	return Envelope{
+		ProtocolVersion: 1,
+		MessageID:       "health-check",
+		ModuleID:        services.ModuleID,
+		Kind:            "health",
+		Name:            services.ModuleID + ".health",
+		Timestamp:       time.Now().UTC().Format(time.RFC3339),
+		Payload:         map[string]any{},
+	}
+}

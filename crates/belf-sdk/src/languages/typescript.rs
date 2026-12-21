@@ -4,8 +4,8 @@ use regex::Regex;
 
 use super::codegen::{camel, header, pascal, sorted_commands, sorted_dependencies, sorted_events};
 use super::{
-    Binding, ImportReference, LanguagePack, ResourceNames, ResourceTemplates, RuntimeTarget,
-    SourceFile, Tool,
+    Binding, ImportReference, LanguagePack, ResourceFiles, ResourceNames, ResourceTemplates,
+    RuntimeTarget, SourceFile, Tool,
 };
 use crate::contract::{ContractField, ContractType, ModuleContract};
 use crate::manifest::ModuleManifest;
@@ -34,6 +34,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     runtimes: &[RuntimeTarget {
         kind: "node",
         entrypoint: "runtime/index.js",
+        executable_entrypoint: false,
         test_commands: &["npm test"],
         service: TemplateAsset {
             path: "services/{{module_id}}-service.ts",
@@ -73,13 +74,13 @@ pub(super) static PACK: LanguagePack = LanguagePack {
                 ),
             },
         ],
+        resources: Some(ResourceTemplates {
+            route,
+            event,
+            handler,
+            job,
+        }),
     }],
-    resources: Some(ResourceTemplates {
-        route,
-        event,
-        handler,
-        job,
-    }),
 };
 
 fn scan_imports(source: &str, _modules: &[&str]) -> Vec<ImportReference> {
@@ -98,7 +99,7 @@ fn scan_imports(source: &str, _modules: &[&str]) -> Vec<ImportReference> {
         .collect()
 }
 
-fn route(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn route(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -120,9 +121,10 @@ fn route(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             ),
         },
     ]
+    .into()
 }
 
-fn event(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn event(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -135,9 +137,10 @@ fn event(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             "export interface EventOutbox {{\n  publishAfterCommit(event: {{ id: string; name: string; payload: {{ entityId: string }}; idempotencyKey: string }}): Promise<void>;\n}}\n\nexport async function publish{type_name}(outbox: EventOutbox, eventId: string, entityId: string) {{\n  await outbox.publishAfterCommit({{ id: eventId, name: \"{module_id}.{name}\", payload: {{ entityId }}, idempotencyKey: eventId }});\n}}\n"
         ),
     }]
+    .into()
 }
 
-fn handler(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn handler(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -158,9 +161,10 @@ fn handler(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             ),
         },
     ]
+    .into()
 }
 
-fn job(names: &ResourceNames<'_>) -> Vec<SourceFile> {
+fn job(names: &ResourceNames<'_>) -> ResourceFiles {
     let ResourceNames {
         module_id,
         name,
@@ -181,6 +185,7 @@ fn job(names: &ResourceNames<'_>) -> Vec<SourceFile> {
             ),
         },
     ]
+    .into()
 }
 
 fn generate(manifest: &ModuleManifest, contract: &ModuleContract, source_hash: &str) -> String {

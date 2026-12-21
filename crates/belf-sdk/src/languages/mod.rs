@@ -46,8 +46,6 @@ pub(crate) struct LanguagePack {
     pub scan_imports: Option<ImportScanner>,
     /// Runtimes a module in this language can be scaffolded for.
     pub runtimes: &'static [RuntimeTarget],
-    /// Source files `belf module add` writes; `None` when unsupported.
-    pub resources: Option<ResourceTemplates>,
 }
 
 impl LanguagePack {
@@ -86,6 +84,9 @@ pub(crate) struct RuntimeTarget {
     pub kind: &'static str,
     /// The manifest `runtime.entrypoint`.
     pub entrypoint: &'static str,
+    /// Whether the entrypoint is a native executable, which `belf module
+    /// package` then stores with execute permission.
+    pub executable_entrypoint: bool,
     /// The manifest `tests.commands`.
     pub test_commands: &'static [&'static str],
     pub service: TemplateAsset,
@@ -93,10 +94,12 @@ pub(crate) struct RuntimeTarget {
     pub http_adapter: Option<TemplateAsset>,
     /// Project, runtime and test files.
     pub project: &'static [TemplateAsset],
+    /// Source files `belf module add` writes; `None` when unsupported.
+    pub resources: Option<ResourceTemplates>,
 }
 
 /// Writers for the source files of each `belf module add` resource kind that
-/// has code. Each returns the files to create, in creation order.
+/// has code.
 pub(crate) struct ResourceTemplates {
     pub route: ResourceWriter,
     pub event: ResourceWriter,
@@ -104,7 +107,25 @@ pub(crate) struct ResourceTemplates {
     pub job: ResourceWriter,
 }
 
-pub(crate) type ResourceWriter = fn(&ResourceNames<'_>) -> Vec<SourceFile>;
+pub(crate) type ResourceWriter = fn(&ResourceNames<'_>) -> ResourceFiles;
+
+pub(crate) struct ResourceFiles {
+    /// New files, in creation order. None of them may exist yet.
+    pub create: Vec<SourceFile>,
+    /// Text appended to an existing module file, such as a `mod` declaration
+    /// in a Rust crate root. Text the file already contains is skipped, so
+    /// registering the same item twice is harmless.
+    pub register: Vec<SourceFile>,
+}
+
+impl From<Vec<SourceFile>> for ResourceFiles {
+    fn from(create: Vec<SourceFile>) -> Self {
+        Self {
+            create,
+            register: Vec::new(),
+        }
+    }
+}
 
 pub(crate) struct ResourceNames<'a> {
     /// The module ID, for example `calendar`.
@@ -135,6 +156,12 @@ pub(crate) struct SourceFile {
     pub contents: String,
 }
 
+/// The scaffold target for a module's manifest `runtime.language` and
+/// `runtime.kind`.
+pub(crate) fn target(language: &str, kind: &str) -> Option<&'static RuntimeTarget> {
+    find(language).and_then(|pack| pack.runtime(kind))
+}
+
 pub(crate) fn all() -> impl Iterator<Item = &'static LanguagePack> {
     PACKS.iter().copied()
 }
@@ -145,10 +172,12 @@ pub(crate) fn find(id: &str) -> Option<&'static LanguagePack> {
 
 /// IDs of the languages that can be scaffolded for a runtime kind.
 pub(crate) fn supported_for_runtime(kind: &str) -> Vec<&'static str> {
-    all()
+    let mut languages = all()
         .filter(|pack| pack.runtime(kind).is_some())
         .map(|pack| pack.id)
-        .collect()
+        .collect::<Vec<_>>();
+    languages.sort_unstable();
+    languages
 }
 
 pub(crate) fn is_source_extension(extension: &str) -> bool {
@@ -202,7 +231,11 @@ mod tests {
 
     #[test]
     fn languages_with_resources_declare_source_extensions() {
-        for pack in all().filter(|pack| pack.resources.is_some()) {
+        for pack in all().filter(|pack| {
+            pack.runtimes
+                .iter()
+                .any(|target| target.resources.is_some())
+        }) {
             assert!(!pack.source_extensions.is_empty(), "`{}`", pack.id);
             assert!(!pack.entrypoint_extensions.is_empty(), "`{}`", pack.id);
             assert!(pack.scan_imports.is_some(), "`{}`", pack.id);

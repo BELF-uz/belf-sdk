@@ -15,6 +15,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     runtimes: &[RuntimeTarget {
         kind: "remote",
         entrypoint: "services/{{module_id}}-service.json",
+        executable_entrypoint: false,
         test_commands: &[],
         service: TemplateAsset {
             path: "services/{{module_id}}-service.json",
@@ -22,6 +23,6 @@ pub(super) static PACK: LanguagePack = LanguagePack {
         },
         http_adapter: None,
         project: &[],
+        resources: None,
     }],
-    resources: None,
 };

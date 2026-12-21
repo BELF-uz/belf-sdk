@@ -1,0 +1,16 @@
+// Package services holds the business logic of the {{module_id}} module.
+package services
+
+// ModuleID is the immutable BELF module ID.
+const ModuleID = "{{module_id}}"
+
+// Description is the module identity for one organization.
+type Description struct {
+	ModuleID       string
+	OrganizationID string
+}
+
+// Describe returns the module identity for an organization.
+func Describe(organizationID string) Description {
+	return Description{ModuleID: ModuleID, OrganizationID: organizationID}
+}

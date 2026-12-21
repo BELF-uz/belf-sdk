@@ -433,7 +433,7 @@ fn plan_route_contract(
 }
 
 /// Plans the source files a language pack writes for a route, event, handler
-/// or job of the module's runtime language.
+/// or job of the module's runtime language and kind.
 fn plan_source_files(
     plan: &mut FilePlan,
     manifest: &ModuleManifest,
@@ -441,12 +441,40 @@ fn plan_source_files(
     select: fn(&ResourceTemplates) -> ResourceWriter,
 ) -> Result<(), ResourceError> {
     let language = manifest.runtime.language.as_str();
-    let templates = languages::find(language)
-        .and_then(|pack| pack.resources.as_ref())
+    let templates = languages::target(language, &manifest.runtime.kind)
+        .and_then(|target| target.resources.as_ref())
         .ok_or_else(|| ResourceError::UnsupportedRuntime(language.to_owned()))?;
     let names = ResourceNames::new(manifest.id.as_str(), name);
-    for file in select(templates)(&names) {
+    let files = select(templates)(&names);
+    for file in files.create {
         plan.create(file.path.into(), file.contents.into_bytes())?;
+    }
+
+    let mut registrations = BTreeMap::<PathBuf, String>::new();
+    for registration in files.register {
+        let relative = PathBuf::from(&registration.path);
+        let contents = match registrations.remove(&relative) {
+            Some(contents) => contents,
+            None => {
+                let target = plan.root.join(&relative);
+                fs::read_to_string(&target).map_err(|source| ResourceError::Io {
+                    action: "read registration file",
+                    path: target,
+                    source,
+                })?
+            }
+        };
+        let mut contents = contents;
+        if !contents.contains(registration.contents.trim()) {
+            if !contents.is_empty() && !contents.ends_with('\n') {
+                contents.push('\n');
+            }
+            contents.push_str(&registration.contents);
+        }
+        registrations.insert(relative, contents);
+    }
+    for (relative, contents) in registrations {
+        plan.update(relative, contents.into_bytes())?;
     }
     Ok(())
 }

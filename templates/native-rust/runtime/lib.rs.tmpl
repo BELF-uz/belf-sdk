@@ -1,0 +1,11 @@
+//! {{display_name}} BELF module (`{{module_id}}`).
+//!
+//! Business logic lives in `services/` and host adapters in `adapters/`.
+//! Rust compiles only the files declared with `mod`, so `belf module add`
+//! appends a declaration below for every file it creates. Declare files you
+//! add by hand the same way.
+
+pub mod protocol;
+
+#[path = "../services/{{module_id}}-service.rs"]
+pub mod service;

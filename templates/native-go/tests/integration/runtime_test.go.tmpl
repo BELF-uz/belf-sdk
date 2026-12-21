@@ -1,0 +1,36 @@
+package integration
+
+import (
+	"testing"
+
+	"github.com/BELF-uz/belf-modules/{{module_id}}/runtime/protocol"
+	"github.com/BELF-uz/belf-modules/{{module_id}}/services"
+)
+
+func TestRuntimeAnswersHealthRequests(t *testing.T) {
+	response, err := protocol.Handle(protocol.HealthRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.ModuleID != services.ModuleID || response.MessageID != "health-check:result" {
+		t.Fatalf("unexpected health response: %+v", response)
+	}
+	if response.Payload["status"] != "ok" {
+		t.Fatalf("unexpected health payload: %+v", response.Payload)
+	}
+}
+
+func TestRuntimeRejectsRequestsItDoesNotHandle(t *testing.T) {
+	request := protocol.HealthRequest()
+	request.Kind = "command"
+	if _, err := protocol.Handle(request); err == nil {
+		t.Fatal("a request other than health must be rejected")
+	}
+}
+
+func TestServiceDescribesTheModuleForAnOrganization(t *testing.T) {
+	description := services.Describe("org-1")
+	if description.ModuleID != "{{module_id}}" || description.OrganizationID != "org-1" {
+		t.Fatalf("unexpected description: %+v", description)
+	}
+}

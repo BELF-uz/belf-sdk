@@ -74,7 +74,11 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         .collect::<String>();
     entries.insert("SHA256SUMS".to_owned(), checksums.into_bytes());
 
-    let archive = create_archive(&entries)?;
+    // A native executable entrypoint must stay runnable after extraction.
+    let executable = languages::target(&manifest.runtime.language, &manifest.runtime.kind)
+        .is_some_and(|target| target.executable_entrypoint)
+        .then_some(manifest.runtime.entrypoint.as_str());
+    let archive = create_archive(&entries, executable)?;
     replace_archive(&archive_path, &archive)?;
     let files = entries
         .iter()
@@ -196,7 +200,10 @@ fn collect_entries(
     Ok(())
 }
 
-fn create_archive(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackageError> {
+fn create_archive(
+    entries: &BTreeMap<String, Vec<u8>>,
+    executable: Option<&str>,
+) -> Result<Vec<u8>, PackageError> {
     let cursor = Cursor::new(Vec::new());
     let mut writer = ZipWriter::new(cursor);
     let timestamp = DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
@@ -206,6 +213,11 @@ fn create_archive(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, Packag
         .last_modified_time(timestamp)
         .unix_permissions(0o644);
     for (path, contents) in entries {
+        let options = if Some(path.as_str()) == executable {
+            options.unix_permissions(0o755)
+        } else {
+            options
+        };
         writer.start_file(path, options)?;
         writer
             .write_all(contents)

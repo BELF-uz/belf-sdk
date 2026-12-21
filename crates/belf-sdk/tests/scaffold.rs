@@ -321,3 +321,92 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     visit(root, root, &mut files);
     files
 }
+
+fn native_options(root: &Path, id: &str, language: &str) -> ScaffoldOptions {
+    ScaffoldOptions {
+        language: Some(language.to_owned()),
+        ..options(root, id, Preset::Native)
+    }
+}
+
+#[test]
+fn native_rust_scaffold_is_a_self_contained_cargo_package() {
+    let temp = TestDirectory::new("native-rust");
+    let result = scaffold_module(native_options(temp.path(), "billing-sync", "rust")).unwrap();
+    let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+
+    assert!(manifest.validate().is_valid());
+    assert_eq!(manifest.runtime.kind, "native");
+    assert_eq!(manifest.runtime.language, "rust");
+    assert_eq!(manifest.runtime.entrypoint, "bin/billing-sync");
+    assert!(manifest.frontend.is_none());
+    assert!(
+        manifest
+            .tests
+            .commands
+            .iter()
+            .any(|command| command.starts_with("cargo install --path . --root ."))
+    );
+    for relative in [
+        "Cargo.toml",
+        "runtime/lib.rs",
+        "runtime/main.rs",
+        "runtime/protocol.rs",
+        "services/billing-sync-service.rs",
+        "tests/integration/main.rs",
+        "tests/integration/runtime_test.rs",
+    ] {
+        assert!(result.root.join(relative).is_file(), "missing {relative}");
+    }
+    let cargo = fs::read_to_string(result.root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("name = \"belf-billing-sync-module\""));
+    assert!(cargo.contains("name = \"billing-sync\""));
+    assert!(cargo.contains("[workspace]"));
+    let lib = fs::read_to_string(result.root.join("runtime/lib.rs")).unwrap();
+    assert!(lib.contains("#[path = \"../services/billing-sync-service.rs\"]\npub mod service;"));
+}
+
+#[test]
+fn native_go_scaffold_declares_the_module_path_used_by_import_checks() {
+    let temp = TestDirectory::new("native-go");
+    let result = scaffold_module(native_options(temp.path(), "billing-sync", "go")).unwrap();
+    let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+
+    assert!(manifest.validate().is_valid());
+    assert_eq!(manifest.runtime.kind, "native");
+    assert_eq!(manifest.runtime.language, "go");
+    assert_eq!(manifest.runtime.entrypoint, "bin/billing-sync");
+    assert_eq!(
+        manifest.tests.commands,
+        [
+            "go vet ./...",
+            "go test ./...",
+            "go build -o bin/billing-sync ./runtime",
+            "go run ./runtime --self-test",
+        ]
+    );
+    for relative in [
+        "runtime/main.go",
+        "runtime/protocol/protocol.go",
+        "services/billing-sync-service.go",
+        "tests/integration/runtime_test.go",
+    ] {
+        assert!(result.root.join(relative).is_file(), "missing {relative}");
+    }
+    assert_eq!(
+        fs::read_to_string(result.root.join("go.mod")).unwrap(),
+        "module github.com/BELF-uz/belf-modules/billing-sync\n\ngo 1.22\n"
+    );
+}
+
+#[test]
+fn unsupported_language_lists_the_languages_of_the_preset_runtime() {
+    let temp = TestDirectory::new("unsupported-language");
+    let error = scaffold_module(native_options(temp.path(), "billing-sync", "python")).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "language `python` is not available for preset `native`; supported: `csharp, go, rust`"
+    );
+    assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
+}

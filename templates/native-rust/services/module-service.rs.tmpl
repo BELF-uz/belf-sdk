@@ -1,0 +1,18 @@
+//! Business logic of the {{module_id}} module.
+
+/// The immutable BELF module ID.
+pub const MODULE_ID: &str = "{{module_id}}";
+
+/// The module identity for one organization.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Description {
+    pub module_id: &'static str,
+    pub organization_id: String,
+}
+
+pub fn describe(organization_id: &str) -> Description {
+    Description {
+        module_id: MODULE_ID,
+        organization_id: organization_id.to_owned(),
+    }
+}
