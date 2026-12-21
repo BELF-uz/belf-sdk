@@ -402,11 +402,11 @@ fn native_go_scaffold_declares_the_module_path_used_by_import_checks() {
 #[test]
 fn unsupported_language_lists_the_languages_of_the_preset_runtime() {
     let temp = TestDirectory::new("unsupported-language");
-    let error = scaffold_module(native_options(temp.path(), "billing-sync", "kotlin")).unwrap_err();
+    let error = scaffold_module(native_options(temp.path(), "billing-sync", "swift")).unwrap_err();
 
     assert_eq!(
         error.to_string(),
-        "language `kotlin` is not available for preset `native`; supported: `csharp, go, java, python, rust`"
+        "language `swift` is not available for preset `native`; supported: `csharp, go, java, kotlin, python, rust`"
     );
     assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
 }
@@ -474,5 +474,41 @@ fn native_java_scaffold_builds_a_runtime_jar_from_the_module_layout() {
         fs::read_to_string(result.root.join("services/BillingSyncService.java"))
             .unwrap()
             .starts_with("package uz.belf.modules.billingsync.services;\n")
+    );
+}
+
+#[test]
+fn native_kotlin_scaffold_builds_a_runtime_jar_with_maven() {
+    let temp = TestDirectory::new("native-kotlin");
+    let result = scaffold_module(native_options(temp.path(), "billing-sync", "kotlin")).unwrap();
+    let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
+
+    assert!(manifest.validate().is_valid());
+    assert_eq!(manifest.runtime.language, "kotlin");
+    assert_eq!(manifest.runtime.entrypoint, "bin/billing-sync.jar");
+    assert_eq!(
+        manifest.tests.commands,
+        [
+            "mvn --batch-mode --quiet verify",
+            "java -jar bin/billing-sync.jar --self-test",
+        ]
+    );
+    for relative in [
+        "pom.xml",
+        "runtime/Main.kt",
+        "runtime/Protocol.kt",
+        "services/BillingSyncService.kt",
+        "tests/integration/RuntimeTest.kt",
+    ] {
+        assert!(result.root.join(relative).is_file(), "missing {relative}");
+    }
+    let pom = fs::read_to_string(result.root.join("pom.xml")).unwrap();
+    assert!(pom.contains("<artifactId>billing-sync</artifactId>"));
+    assert!(pom.contains("<mainClass>uz.belf.modules.billingsync.runtime.MainKt</mainClass>"));
+    assert!(!pom.contains("{{"));
+    assert!(
+        fs::read_to_string(result.root.join("runtime/Protocol.kt"))
+            .unwrap()
+            .contains("put(\"name\", \"${BillingSyncService.MODULE_ID}.health\")")
     );
 }

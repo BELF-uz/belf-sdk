@@ -22,6 +22,7 @@ pub(super) static PACK: LanguagePack = LanguagePack {
     toolchain: &[Tool {
         name: "dotnet",
         version_arguments: &["--version"],
+        windows_alternatives: &[],
     }],
     binding: Some(Binding {
         file_name: "Contracts.cs",

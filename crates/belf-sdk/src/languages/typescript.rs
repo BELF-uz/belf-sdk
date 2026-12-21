@@ -21,10 +21,12 @@ pub(super) static PACK: LanguagePack = LanguagePack {
         Tool {
             name: "node",
             version_arguments: &["--version"],
+            windows_alternatives: &[],
         },
         Tool {
             name: "npm",
             version_arguments: &["--version"],
+            windows_alternatives: &[],
         },
     ],
     binding: Some(Binding {
