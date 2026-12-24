@@ -112,7 +112,7 @@ measurements justify the tighter coupling.
 
 ## Native runtime supervision
 
-For `runtime.kind: native`, the host should:
+For a native child process using [stdio](execution-profiles.md), the host should follow these steps.
 
 - resolve the exact packaged executable beneath the active version directory;
 - reject disabled, mismatched, missing, traversing, or symlinked installations;

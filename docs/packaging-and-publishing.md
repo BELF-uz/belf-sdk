@@ -92,6 +92,8 @@ writing to disk. Do not extract an untrusted package over an installed module.
 
 ## Publishing service
 
+This CLI ends at `belf module package`. It provides no Marketplace upload command. Retain the archive, its digest, the source revision and the SDK revision for review. Obtain the approved submission channel from the operator before sharing a package.
+
 The SDK intentionally accepts no private signing key. A publishing service
 should:
 

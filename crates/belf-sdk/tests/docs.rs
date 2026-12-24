@@ -21,6 +21,14 @@ const REQUIRED_DOCS: &[(&str, &[&str])] = &[
         "docs/module-protocol-v1.md",
         &["# Module Protocol v1", "## Envelope"],
     ),
+    (
+        "docs/execution-profiles.md",
+        &["# Execution profiles", "## Calendar example"],
+    ),
+    (
+        "docs/entitlement-leases.md",
+        &["# Entitlement leases", "## Integration status"],
+    ),
     ("docs/cli.md", &["# CLI reference", "## Commands"]),
     (
         "docs/module-authoring.md",
@@ -227,4 +235,54 @@ fn repository_root() -> PathBuf {
         .join("../..")
         .canonicalize()
         .unwrap()
+}
+
+#[test]
+fn complete_manifest_in_the_guide_passes_sdk_validation() {
+    let guide = fs::read_to_string(repository_root().join("docs/manifest-v1.md")).unwrap();
+    let yaml = guide
+        .split_once("## Full example")
+        .unwrap()
+        .1
+        .split_once("```yaml\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+    let manifest: belf_sdk::ModuleManifest = serde_yaml::from_str(yaml).unwrap();
+    let report = manifest.validate();
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn calendar_profile_example_migrates_the_documented_manifest() {
+    let root = repository_root().join("docs");
+    let manifest = fs::read_to_string(root.join("manifest-v1.md")).unwrap();
+    let profiles = fs::read_to_string(root.join("execution-profiles.md")).unwrap();
+    let yaml = |text: &str| -> serde_yaml::Value {
+        serde_yaml::from_str(
+            text.split_once("```yaml\n")
+                .unwrap()
+                .1
+                .split_once("\n```")
+                .unwrap()
+                .0,
+        )
+        .unwrap()
+    };
+    let mut value = yaml(&manifest);
+    let example = yaml(&profiles);
+    value["executionProfiles"] = example["executionProfiles"].clone();
+    let mixed: belf_sdk::ModuleManifest = serde_yaml::from_value(value.clone()).unwrap();
+    assert!(mixed.validate().has_code("BELF-EXECUTION-PROFILE"));
+    value.as_mapping_mut().unwrap().remove("runtime");
+    let migrated: belf_sdk::ModuleManifest = serde_yaml::from_value(value).unwrap();
+    let report = migrated.validate();
+    assert!(report.is_valid(), "{:?}", report.diagnostics);
+    let normalized = migrated.normalized_execution_profiles().unwrap();
+    assert_eq!(
+        normalized.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        ["cloud", "desktop", "panel"]
+    );
 }

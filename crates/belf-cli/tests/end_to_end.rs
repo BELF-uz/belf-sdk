@@ -281,3 +281,28 @@ fn run_belf(current_dir: &Path, arguments: &[&str]) {
         .assert()
         .success();
 }
+
+#[test]
+fn readme_quick_start_produces_a_reproducible_package() {
+    let temp = TestDirectory::new("readme");
+    let commands = include_str!("../../../README.md")
+        .split("```sh\n")
+        .find(|block| block.starts_with("belf module new calendar "))
+        .expect("README quick start")
+        .split_once("```")
+        .unwrap()
+        .0;
+    let mut cwd = temp.0.clone();
+    for line in commands.lines() {
+        if line == "cd calendar" {
+            cwd.push("calendar");
+        } else {
+            let args = line.strip_prefix("belf ").expect("expected a belf command");
+            run_belf(&cwd, &args.split_whitespace().collect::<Vec<_>>());
+        }
+    }
+    let package = cwd.join("dist/calendar-0.1.0.belf.zip");
+    let first = fs::read(&package).unwrap();
+    run_belf(&cwd, &["module", "package"]);
+    assert!(first == fs::read(package).unwrap(), "package changed");
+}

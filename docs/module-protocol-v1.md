@@ -16,6 +16,8 @@ The reader rejects incomplete EOF, invalid UTF-8/JSON, and frames beyond its
 configured byte limit before unbounded allocation. See
 [Native module runtime](native-module-runtime.md).
 
+A [profile](execution-profiles.md) selects transport and deployment. The envelope identifies the module across transports.
+
 ## Envelope
 
 ```json

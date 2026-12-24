@@ -45,6 +45,8 @@ Presets and their v1 language/runtime defaults:
 | `wasm` | Rust | WASM | no |
 | `integration` | JSON descriptor | remote | no |
 
+Use [execution profiles](execution-profiles.md) to describe deployment after scaffolding. This CLI uses `--preset` for creation.
+
 The optional `--language` must currently equal the preset's supported language.
 This makes unsupported combinations fail before files are written.
 
@@ -65,11 +67,11 @@ Supported kinds are `route`, `permission`, `event`, `handler`, `job`,
 ```bash
 belf module add route list-events
 belf module add event event-created
-belf module add handler messaging.message-created
+belf module add handler event-archived
 belf module add migration create-events
 belf module add rpc get-events
 belf module add page overview
-belf module add translation status.active
+belf module add translation status-active
 ```
 
 Names use lowercase kebab-case segments. A cross-module handler uses
@@ -167,7 +169,7 @@ See [Packaging and publishing](packaging-and-publishing.md).
 
 Discovers immediate subdirectories containing `belf.module.yaml`, validates
 their manifests and contracts, validates the dependency graph, and writes
-sorted JSON:
+sorted JSON with normalized `executionProfiles` per module.
 
 ```bash
 belf registry build --modules-dir ./modules --output ./generated/modules.json

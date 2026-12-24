@@ -5,6 +5,8 @@ describes requested integration points; the host decides whether a reviewed,
 compatible, enabled module receives them. The same rules apply to first-party
 code so later third-party support does not require a second architecture.
 
+For commercial access see [entitlement leases](entitlement-leases.md). For private reports use [SECURITY.md](../SECURITY.md).
+
 ## Trust boundaries
 
 The principal boundaries are:
