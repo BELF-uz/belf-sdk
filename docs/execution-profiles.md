@@ -37,6 +37,9 @@ executionProfiles:
 
 Use a unique lowercase kebab-case profile ID, a nonempty language and
 a portable module-relative entrypoint. A profile ID is local to a module.
+Declare at most one child-process profile using stdio. The native host
+has no selector for competing child processes. System-service profiles
+can coexist with a child process.
 
 | Kind | Transport | Additional field |
 | --- | --- | --- |
@@ -70,7 +73,7 @@ compare the generated file with a fresh build before updating consumers.
 The following snapshot covers the SDK execution-profile contract. It is
 independent of the future commercial signing and lease conformance vectors.
 
-- SDK commit `db9991c58400410fd98fc45fbfd717d9fa141ff8d07fd17de62e9cbc759135ed`
+- SDK commit `f76e9536c4f800a379da67b4dacbe09cb9acb952b7eb52af2aa2d8729f87aad7`
 - Manifest schema SHA-256 `6fdeb0e4328df3853c1589932390f981a27edfb9d37e92f4d7523dd39a539e53`
 - Example registry SHA-256 `55f6a99cce337333653d896d35a0dd7bb972c406e892bf25fa6544fa6302b53f`
 
