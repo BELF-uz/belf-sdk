@@ -370,3 +370,19 @@ fn profiles_are_checked_even_when_constructed_without_schema_validation() {
             .is_err()
     );
 }
+
+#[test]
+fn rejects_ambiguous_child_profiles_before_registry_generation() {
+    let yaml = portable_manifest().replace(
+        "system-service, transport: named-pipe",
+        "child-process, transport: stdio",
+    );
+    let fixture = ManifestFixture::new(&yaml);
+    let mut manifest = ModuleManifest::load(fixture.path()).unwrap();
+    let profiles = manifest.execution_profiles.as_mut().unwrap();
+    let mut other = profiles[0].clone();
+    other.id = "second-child".into();
+    profiles.push(other);
+    assert!(manifest.validate().has_code("BELF-EXECUTION-PROFILE"));
+    assert!(manifest.normalized_execution_profiles().is_err());
+}

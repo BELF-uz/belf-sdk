@@ -203,6 +203,8 @@ impl ModuleManifest {
             }
         };
         let mut ids = HashSet::new();
+        // The native host selects a single child and has no profile selector.
+        let mut has_child = false;
         for (index, profile) in profiles.iter().enumerate() {
             let reason = if !ids.insert(&profile.id) {
                 Some("duplicate profile ID")
@@ -211,7 +213,18 @@ impl ModuleManifest {
             } else if !is_safe_relative_path(&profile.entrypoint) {
                 Some("unsafe entrypoint")
             } else {
-                profile.validate(self.id.as_str()).err()
+                match profile.validate(self.id.as_str()) {
+                    Err(message) => Some(message),
+                    Ok(()) if profile.transport == ExecutionTransport::Stdio => {
+                        if has_child {
+                            Some("only one native child-process/stdio profile is allowed")
+                        } else {
+                            has_child = true;
+                            None
+                        }
+                    }
+                    Ok(()) => None,
+                }
             };
             if let Some(message) = reason {
                 report.error(
