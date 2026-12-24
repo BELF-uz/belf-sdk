@@ -18,9 +18,10 @@ layer.
 | `version` | yes | Module semantic version. |
 | `compatibility.core` | yes | Semantic version requirement for BELF Core. |
 | `compatibility.protocol` | yes | Module Protocol version; must be `1`. |
-| `runtime.kind` | yes | `node`, `native`, `wasm`, or `remote`. |
-| `runtime.language` | yes | Runtime language label such as `typescript` or `csharp`. |
-| `runtime.entrypoint` | yes | Safe module-relative runtime entrypoint. |
+| `executionProfiles` | alternative | A nonempty list of [execution profiles](execution-profiles.md). Choose this or `runtime`, never both. |
+| `runtime.kind` | legacy only | `node`, `native`, `wasm`, or `remote`. |
+| `runtime.language` | legacy only | Runtime language label such as `typescript` or `csharp`. |
+| `runtime.entrypoint` | legacy only | Safe module-relative runtime entrypoint. |
 | `clientRequirements` | no | Installed-client requirement, version range, and namespaced capabilities. |
 | `dependsOn` | yes | Explicit module dependencies and version requirements. |
 | `permissions` | yes | Permission IDs owned by this module. |
@@ -61,6 +62,7 @@ dependsOn:
 permissions:
   - id: calendar.read
   - id: calendar.list-events
+  - id: calendar.get-events
 routes:
   - id: calendar.list-events
     method: POST

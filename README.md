@@ -25,14 +25,31 @@ The `belf` command exposes `module`, `registry`, and `doctor` command families.
 
 ## Quick start
 
-```bash
-cargo run -p belf-cli -- module new calendar
-cd calendar
-../target/debug/belf module add route list-events
-../target/debug/belf module generate
-../target/debug/belf module validate
+Use stable Rust (edition 2024), Node.js 22 or 24 and npm. From the repository
+root in a POSIX shell, install this checkout into a temporary directory.
+
+```sh
+demo=$(mktemp -d)
+cargo install --locked --path crates/belf-cli --root "$demo/tools"
+export PATH="$demo/tools/bin:$PATH"
+cd "$demo"
 ```
 
-Use `belf module check`, `belf module test`, and `belf module package` as the
-release gate. Hosts consume only generated registries and extension interfaces;
-the SDK does not require the BELF core to be rewritten in Rust.
+Create and test a backend module in the empty workspace.
+
+```sh
+belf module new calendar --preset backend
+cd calendar
+belf module generate
+belf module validate
+belf module check
+belf module test
+belf module package
+```
+
+The generated smoke test checks the runtime health response. The output
+`dist/calendar-0.1.0.belf.zip` includes a checksum inventory. This exercise
+makes no upload. The [authoring guide](docs/module-authoring.md) explains
+how to add a route, tests and a dependency. See the [CLI reference](docs/cli.md)
+for options, [contribution guide](CONTRIBUTING.md) for checks and
+[security policy](SECURITY.md) for private reporting.

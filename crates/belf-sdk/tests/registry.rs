@@ -314,3 +314,31 @@ fn registry_normalizes_legacy_and_sorts_profiles_without_runtime() {
         .reverse();
     assert_eq!(value, generate(&module));
 }
+
+#[test]
+fn published_profile_snapshot_matches_the_schema_and_example_registry() {
+    use sha2::{Digest, Sha256};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let guide = fs::read_to_string(root.join("docs/execution-profiles.md")).unwrap();
+    let temp = TestDirectory::new("profile-snapshot");
+    let registry = temp.path().join("registry.json");
+    build_registry(&root.join("examples/modules"), &registry).unwrap();
+    for (label, path) in [
+        (
+            "Manifest schema",
+            root.join("schemas/belf.module-v1.schema.json"),
+        ),
+        ("Example registry", registry),
+    ] {
+        let digest = Sha256::digest(fs::read(path).unwrap());
+        let expected = format!("- {label} SHA-256 `{digest:x}`");
+        assert!(
+            guide.lines().any(|line| line == expected),
+            "Review the SDK snapshot and refresh {label} after contract changes"
+        );
+    }
+}

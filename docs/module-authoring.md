@@ -6,29 +6,27 @@ registry, and package rules are language-neutral.
 
 ## End-to-end workflow
 
+First run the [quick start](../README.md#quick-start) to verify the base
+toolchain. For a separate full-stack example start in another empty directory
+with the same CLI on your PATH.
+
 ```bash
 belf doctor
 belf module new calendar --preset fullstack
 cd calendar
-
 belf module add route list-events
 belf module add event event-created
-belf module add handler messaging.message-created
 belf module add job daily-reminder
 belf module add migration create-events
 belf module add rpc get-events
 belf module add page overview
-
 belf module generate
 belf module validate
-belf module check
-belf module test
-belf module package --output artifacts
 ```
 
-The cross-module handler requires `messaging` in `dependsOn` before it is added.
-The scaffold starts with no dependencies, so add that declaration and its
-version range first.
+This creates a development skeleton. Add contract, permission and event
+tests for the new resources before running the strict checks in sections
+10 and 11. For a populated example see [Calendar](../examples/modules/calendar/README.md).
 
 ## 1. Freeze the module ID
 
@@ -124,6 +122,17 @@ Declare each consumed module:
 dependsOn:
   - id: messaging
     version: "^1.0.0"
+```
+
+For example, replace the empty `dependsOn` list in `belf.module.yaml`
+with the declaration above **before** adding the following subscription.
+Run it only when the matching messaging contract is available. The registry
+build also needs the dependency module at a compatible version.
+
+```bash
+belf module add handler messaging.message-created
+belf module generate
+belf module validate
 ```
 
 TypeScript imports use only:
