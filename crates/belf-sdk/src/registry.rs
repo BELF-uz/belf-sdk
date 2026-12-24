@@ -29,7 +29,7 @@ pub struct RegistryModule {
     pub manifest: String,
     pub contract: String,
     pub compatibility: RegistryCompatibility,
-    pub runtime: RegistryRuntime,
+    pub execution_profiles: Vec<crate::ExecutionProfile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_requirements: Option<RegistryClientRequirements>,
     pub dependencies: Vec<String>,
@@ -55,14 +55,6 @@ pub struct RegistryClientRequirements {
 pub struct RegistryCompatibility {
     pub core: String,
     pub protocol: u32,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RegistryRuntime {
-    pub kind: String,
-    pub language: String,
-    pub entrypoint: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -122,6 +114,7 @@ pub fn build_registry(modules_dir: &Path, output: &Path) -> Result<Registry, Reg
 struct DiscoveredModule {
     directory: String,
     manifest: ModuleManifest,
+    profiles: Vec<crate::ExecutionProfile>,
 }
 
 fn discover_modules(
@@ -255,6 +248,12 @@ fn discover_modules(
                 id.clone(),
                 DiscoveredModule {
                     directory,
+                    profiles: manifest.normalized_execution_profiles().map_err(|report| {
+                        RegistryError::InvalidManifest {
+                            path: manifest_path,
+                            diagnostics: diagnostic_messages(report),
+                        }
+                    })?,
                     manifest,
                 },
             )
@@ -414,11 +413,7 @@ fn registry_module(discovered: &DiscoveredModule) -> RegistryModule {
             core: manifest.compatibility.core.clone(),
             protocol: manifest.compatibility.protocol,
         },
-        runtime: RegistryRuntime {
-            kind: manifest.runtime.kind.clone(),
-            language: manifest.runtime.language.clone(),
-            entrypoint: manifest.runtime.entrypoint.clone(),
-        },
+        execution_profiles: discovered.profiles.clone(),
         client_requirements: manifest.client_requirements.as_ref().map(|requirements| {
             let mut capabilities = requirements.capabilities.clone();
             capabilities.sort();

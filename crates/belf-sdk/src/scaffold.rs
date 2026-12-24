@@ -381,11 +381,12 @@ fn build_manifest(
             core: ">=1.0.0, <2.0.0".to_owned(),
             protocol: 1,
         },
-        runtime: RuntimeManifest {
+        runtime: Some(RuntimeManifest {
             kind: runtime_kind.to_owned(),
             language: language.to_owned(),
             entrypoint,
-        },
+        }),
+        execution_profiles: None,
         client_requirements: None,
         depends_on: Vec::new(),
         permissions: Vec::new(),

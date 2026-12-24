@@ -278,3 +278,39 @@ fn scaffold_outside(temp: &TestDirectory, label: &str, id: &str) -> PathBuf {
     .unwrap()
     .root
 }
+
+#[test]
+fn registry_normalizes_legacy_and_sorts_profiles_without_runtime() {
+    let temp = TestDirectory::new("profiles");
+    temp.scaffold("alpha");
+    let path = temp.scaffold("beta").join("belf.module.yaml");
+    let mut module: serde_json::Value =
+        serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    module.as_object_mut().unwrap().remove("runtime");
+    module["executionProfiles"] = serde_json::json!([
+        {"id":"web","kind":"web-extension","transport":"https","language":"typescript","entrypoint":"frontend/index.jsx","origin":"https://beta.modules.example.com"},
+        {"id":"desktop","kind":"native-sidecar","transport":"stdio","lifecycle":"child-process","language":"rust","entrypoint":"bin/beta"}
+    ]);
+    let generate = |module: &serde_json::Value| {
+        fs::write(&path, serde_yaml::to_string(module).unwrap()).unwrap();
+        let registry = build_registry(
+            &temp.path().join("modules"),
+            &temp.path().join("registry.json"),
+        )
+        .unwrap();
+        serde_json::to_value(registry).unwrap()
+    };
+    let value = generate(&module);
+    let modules = value["modules"].as_array().unwrap();
+    assert!(modules.iter().all(|m| m.get("runtime").is_none()));
+    assert_eq!(
+        modules[0]["executionProfiles"][0]["legacyRuntimeKind"],
+        "node"
+    );
+    assert_eq!(modules[1]["executionProfiles"][0]["id"], "desktop");
+    module["executionProfiles"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    assert_eq!(value, generate(&module));
+}

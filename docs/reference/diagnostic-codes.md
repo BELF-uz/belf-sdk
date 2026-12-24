@@ -20,6 +20,7 @@ gate.
 
 | Code | Meaning |
 | --- | --- |
+| `BELF-EXECUTION-PROFILE` | Check exclusive runtime declarations, distinct profile IDs, paths and kind-specific fields. |
 | `BELF-MANIFEST-LOAD` | `belf.module.yaml` cannot be read or parsed. |
 | `BELF-MANIFEST-SCHEMA` | Raw manifest data does not conform to the bundled JSON Schema. |
 | `BELF-MANIFEST-SCHEMA-VERSION` | `schemaVersion` is not `1`. |

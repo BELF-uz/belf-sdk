@@ -118,8 +118,8 @@ fn fullstack_manifest_and_contract_are_valid_sources_of_truth() {
 
     assert!(manifest.validate().is_valid());
     assert!(contract.validate().is_valid());
-    assert_eq!(manifest.runtime.kind, "node");
-    assert_eq!(manifest.runtime.language, "typescript");
+    assert_eq!(manifest.runtime.as_ref().unwrap().kind, "node");
+    assert_eq!(manifest.runtime.as_ref().unwrap().language, "typescript");
     assert!(manifest.frontend.is_some());
     assert_eq!(contract.module_id.as_str(), "calendar");
 }
@@ -131,8 +131,8 @@ fn native_csharp_manifest_omits_optional_database_and_frontend_contributions() {
     let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
 
     assert!(manifest.validate().is_valid());
-    assert_eq!(manifest.runtime.kind, "native");
-    assert_eq!(manifest.runtime.language, "csharp");
+    assert_eq!(manifest.runtime.as_ref().unwrap().kind, "native");
+    assert_eq!(manifest.runtime.as_ref().unwrap().language, "csharp");
     assert!(manifest.data.tables.is_empty());
     assert!(manifest.data.storage.is_empty());
     assert!(manifest.frontend.is_none());
@@ -220,7 +220,12 @@ fn production_presets_have_runnable_entrypoints_and_real_self_tests() {
         let temp = TestDirectory::new(id);
         let result = scaffold_module(options(temp.path(), id, preset)).unwrap();
         let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
-        assert!(result.root.join(&manifest.runtime.entrypoint).is_file());
+        assert!(
+            result
+                .root
+                .join(&manifest.runtime.as_ref().unwrap().entrypoint)
+                .is_file()
+        );
         assert!(
             manifest
                 .tests

@@ -8,6 +8,9 @@ use thiserror::Error;
 
 use crate::path_safety::portable_relative_str;
 use crate::{DerivedNames, ModuleId};
+pub use belf_module_protocol::{
+    ExecutionProfile, ExecutionProfileKind, ExecutionTransport, ServiceLifecycle,
+};
 
 pub const MANIFEST_SCHEMA: &str = include_str!("../../../schemas/belf.module-v1.schema.json");
 
@@ -19,7 +22,18 @@ pub struct ModuleManifest {
     pub display_name: LocalizedText,
     pub version: String,
     pub compatibility: CompatibilityManifest,
-    pub runtime: RuntimeManifest,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub runtime: Option<RuntimeManifest>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub execution_profiles: Option<Vec<ExecutionProfile>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_requirements: Option<ClientRequirementsManifest>,
     pub depends_on: Vec<DependencyManifest>,
@@ -35,6 +49,13 @@ pub struct ModuleManifest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frontend: Option<FrontendManifest>,
     pub tests: TestsManifest,
+}
+
+// Also reject explicit null when loading without schema validation.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 impl ModuleManifest {
@@ -117,7 +138,9 @@ impl ModuleManifest {
             );
         }
 
-        self.validate_runtime(&mut report);
+        if let Err(errors) = self.normalized_execution_profiles() {
+            report.extend(errors);
+        }
         self.validate_client_requirements(&mut report, &names);
         let dependency_ids = self.validate_dependencies(&mut report);
         let permission_ids = self.validate_permissions(&mut report, &names);
@@ -132,26 +155,77 @@ impl ModuleManifest {
         report
     }
 
-    fn validate_runtime(&self, report: &mut ValidationReport) {
-        if !matches!(
-            self.runtime.kind.as_str(),
-            "node" | "native" | "wasm" | "remote"
-        ) {
-            report.error(
-                "BELF-MANIFEST-RUNTIME",
-                "runtime.kind",
-                "runtime.kind must be node, native, wasm, or remote",
-            );
+    /// Project one legacy runtime or an explicit profile set into registry order.
+    pub fn normalized_execution_profiles(&self) -> Result<Vec<ExecutionProfile>, ValidationReport> {
+        let mut report = ValidationReport::default();
+        let mut profiles = match (&self.runtime, &self.execution_profiles) {
+            (Some(runtime), None) => {
+                let native = runtime.kind == "native";
+                if !matches!(runtime.kind.as_str(), "node" | "native" | "wasm" | "remote")
+                    || runtime.language.trim().is_empty()
+                    || !is_safe_relative_path(&runtime.entrypoint)
+                {
+                    report.error(
+                        "BELF-MANIFEST-RUNTIME",
+                        "runtime",
+                        "invalid runtime kind, language or entrypoint",
+                    );
+                    return Err(report);
+                }
+                vec![ExecutionProfile {
+                    id: "legacy".into(),
+                    kind: if native {
+                        ExecutionProfileKind::NativeSidecar
+                    } else {
+                        ExecutionProfileKind::SaasService
+                    },
+                    language: runtime.language.clone(),
+                    entrypoint: runtime.entrypoint.clone(),
+                    transport: if native {
+                        ExecutionTransport::Stdio
+                    } else {
+                        ExecutionTransport::Https
+                    },
+                    lifecycle: native.then_some(ServiceLifecycle::ChildProcess),
+                    image: None,
+                    origin: None,
+                    legacy_runtime_kind: (!native).then(|| runtime.kind.clone()),
+                }]
+            }
+            (None, Some(profiles)) if !profiles.is_empty() => profiles.clone(),
+            _ => {
+                report.error(
+                    "BELF-EXECUTION-PROFILE",
+                    "executionProfiles",
+                    "declare either runtime or nonempty executionProfiles, never both",
+                );
+                return Err(report);
+            }
+        };
+        let mut ids = HashSet::new();
+        for (index, profile) in profiles.iter().enumerate() {
+            let reason = if !ids.insert(&profile.id) {
+                Some("duplicate profile ID")
+            } else if self.execution_profiles.is_some() && profile.legacy_runtime_kind.is_some() {
+                Some("legacyRuntimeKind is reserved for registry projection")
+            } else if !is_safe_relative_path(&profile.entrypoint) {
+                Some("unsafe entrypoint")
+            } else {
+                profile.validate(self.id.as_str()).err()
+            };
+            if let Some(message) = reason {
+                report.error(
+                    "BELF-EXECUTION-PROFILE",
+                    format!("executionProfiles[{index}]"),
+                    message,
+                );
+            }
         }
-        if self.runtime.language.trim().is_empty()
-            || !is_safe_relative_path(&self.runtime.entrypoint)
-        {
-            report.error(
-                "BELF-MANIFEST-RUNTIME",
-                "runtime",
-                "runtime requires a language and a safe relative entrypoint",
-            );
+        if !report.is_valid() {
+            return Err(report);
         }
+        profiles.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(profiles)
     }
 
     fn validate_client_requirements(&self, report: &mut ValidationReport, names: &DerivedNames) {

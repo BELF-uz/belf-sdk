@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "generatorVersion": "0.1.0",
   "moduleId": "employee-monitoring",
-  "sourceHash": "97433701f2900a9c346c7861a89895a6dc5c3f81f555e0a7c1d80674bbb4ecc8",
+  "sourceHash": "c0b25513c9a8f5feeff94e33ea68b0e887042b02c385ec4d05aa43b3d5816f7a",
   "files": {
-    "Contracts.cs": "7f1751f6666ec8949368df97e082f9ab5c154f55325bfb6f865891309515ec24",
-    "contracts.go": "e188b9cacd235b3e247f8bdebfaed0f5a186557d411fe44a6473abae4582283d",
-    "contracts.rs": "6369106b6d0aa8d34c78788fc963d5c80b82fe43165f1d7d17f63548c692cfcd",
-    "contracts.ts": "3f71d2f75256c6e34185e2d6507b300da08266aa3056ef2dac541dafadb8b7a9"
+    "Contracts.cs": "c1d6459e570b73fd181118f4ea86eb94231611a8e0d4a1ed6fc6d27a86ad7861",
+    "contracts.go": "777f176edb1601195beab0f6f26d991e174ea285df9ef83602fad22c7cd01609",
+    "contracts.rs": "df610b550837987970bb0d310ca08bad95a69085f7001475aa4e538683ddd207",
+    "contracts.ts": "fa7a921763af9cb3176612742a271999bf4ed274f66812937c365f9d757761c4"
   }
 }
