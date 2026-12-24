@@ -423,6 +423,26 @@ fn plan_route_contract(
     )
 }
 
+// Resource generation has no profile selector. Never pick a language based on input order.
+fn resource_language(manifest: &ModuleManifest) -> Result<&str, ResourceError> {
+    if let Some(runtime) = &manifest.runtime {
+        return Ok(&runtime.language);
+    }
+    let mut languages = manifest
+        .execution_profiles
+        .iter()
+        .flatten()
+        .map(|p| p.language.as_str());
+    if let Some(first) = languages.next()
+        && languages.all(|s| s == first)
+    {
+        return Ok(first);
+    }
+    Err(ResourceError::UnsupportedRuntime(
+        "ambiguous profile languages".into(),
+    ))
+}
+
 fn plan_route_files(
     plan: &mut FilePlan,
     manifest: &ModuleManifest,
@@ -430,7 +450,7 @@ fn plan_route_files(
 ) -> Result<(), ResourceError> {
     let module_id = manifest.id.as_str();
     let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
+    match resource_language(manifest)? {
         "typescript" => {
             plan.create(
                 format!("services/{module_id}-{name}-service.ts").into(),
@@ -478,7 +498,7 @@ fn plan_event_files(
 ) -> Result<(), ResourceError> {
     let module_id = manifest.id.as_str();
     let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
+    match resource_language(manifest)? {
         "typescript" => plan.create(
             format!("services/{module_id}-{name}-publisher.ts").into(),
             format!(
@@ -506,7 +526,7 @@ fn plan_handler_files(
 ) -> Result<(), ResourceError> {
     let module_id = manifest.id.as_str();
     let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
+    match resource_language(manifest)? {
         "typescript" => {
             plan.create(
                 format!("services/{module_id}-{name}-handler-service.ts").into(),
@@ -553,7 +573,7 @@ fn plan_job_files(
 ) -> Result<(), ResourceError> {
     let module_id = manifest.id.as_str();
     let type_name = format!("{}{}", pascal(module_id), pascal(name));
-    match manifest.runtime.language.as_str() {
+    match resource_language(manifest)? {
         "typescript" => {
             plan.create(
                 format!("services/{module_id}-{name}-job-service.ts").into(),

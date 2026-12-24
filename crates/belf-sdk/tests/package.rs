@@ -201,11 +201,13 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
         assert_eq!(modified.second(), 0);
         assert_eq!(
             entry.unix_mode().map(|mode| mode & 0o777),
-            Some(if entry_name == manifest.runtime.entrypoint {
-                0o755
-            } else {
-                0o644
-            }),
+            Some(
+                if entry_name == manifest.runtime.as_ref().unwrap().entrypoint {
+                    0o755
+                } else {
+                    0o644
+                }
+            ),
             "unexpected archive mode for {}",
             entry_name
         );
@@ -277,6 +279,13 @@ fn package_rejects_case_folded_archive_collisions() {
     let temp = TestDirectory::new("case-collision");
     let root = temp.strict_module();
     fs::write(root.join("Readme.txt"), "first").unwrap();
+    if root.join("README.TXT").exists() {
+        // A case-insensitive volume cannot hold both fixtures. Exercise
+        // the valid single-file case here and both names in the unit test.
+        let package = package_module(&root, &temp.0.join("out")).unwrap();
+        assert!(package.files.iter().any(|entry| entry.path == "Readme.txt"));
+        return;
+    }
     fs::write(root.join("README.TXT"), "second").unwrap();
 
     let error = package_module(&root, &temp.0.join("out")).unwrap_err();
@@ -311,7 +320,7 @@ fn packaging_requires_the_declared_runtime_artifact() {
     let temp = TestDirectory::new("runtime-artifact");
     let root = temp.strict_module();
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml")).unwrap();
-    let entrypoint = root.join(&manifest.runtime.entrypoint);
+    let entrypoint = root.join(&manifest.runtime.as_ref().unwrap().entrypoint);
     if entrypoint.exists() {
         fs::remove_file(&entrypoint).unwrap();
     }
@@ -319,7 +328,11 @@ fn packaging_requires_the_declared_runtime_artifact() {
     let error = package_module(&root, &temp.0.join("out")).unwrap_err();
 
     assert!(matches!(error, PackageError::MissingRuntimeArtifact { .. }));
-    assert!(error.to_string().contains(&manifest.runtime.entrypoint));
+    assert!(
+        error
+            .to_string()
+            .contains(&manifest.runtime.as_ref().unwrap().entrypoint)
+    );
 }
 
 #[test]
@@ -368,4 +381,29 @@ fn set_test_commands(root: &Path, commands: &[&str]) {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn packaging_requires_every_profile_entrypoint() {
+    let temp = TestDirectory::new("profile-artifacts");
+    let root = temp.strict_module();
+    let path = root.join("belf.module.yaml");
+    let mut manifest = ModuleManifest::load(&path).unwrap();
+    let mut profiles = manifest.normalized_execution_profiles().unwrap();
+    profiles[0].legacy_runtime_kind = None;
+    profiles[0].image = Some(format!("example.org/calendar@sha256:{}", "a".repeat(64)));
+    let mut second = profiles[0].clone();
+    second.id = "alternative".into();
+    second.entrypoint = "alternative.js".into();
+    profiles.push(second);
+    manifest.runtime = None;
+    manifest.execution_profiles = Some(profiles);
+    fs::write(&path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+    generate_bindings(&root).unwrap();
+    let output = temp.0.join("out");
+    assert!(
+        matches!(package_module(&root, &output), Err(PackageError::MissingRuntimeArtifact {path}) if path == "alternative.js")
+    );
+    fs::write(root.join("alternative.js"), "// alternative").unwrap();
+    package_module(&root, &output).unwrap();
 }

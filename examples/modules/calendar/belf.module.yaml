@@ -7,10 +7,19 @@ version: 0.1.0
 compatibility:
   core: '>=1.0.0, <2.0.0'
   protocol: 1
-runtime:
-  kind: node
-  language: typescript
-  entrypoint: runtime/index.js
+executionProfiles:
+  - id: api
+    kind: saas-service
+    language: typescript
+    entrypoint: runtime/index.js
+    transport: https
+    image: registry.example.com/modules/calendar@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - id: ui
+    kind: web-extension
+    language: typescript
+    entrypoint: frontend/index.jsx
+    transport: https
+    origin: https://calendar.modules.example.com
 dependsOn: []
 permissions:
 - id: calendar.list-events

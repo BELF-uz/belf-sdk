@@ -278,3 +278,111 @@ fn manifest_rejects_escaping_paths_storage_and_non_sql_identifiers() {
     assert!(report.has_code("BELF-MANIFEST-STORAGE-OWNERSHIP"));
     assert!(report.has_code("BELF-MANIFEST-DATA-OWNERSHIP"));
 }
+
+const PROFILES: &str = r#"executionProfiles:
+  - {id: windows, kind: native-sidecar, language: csharp, entrypoint: bin/service, lifecycle: system-service, transport: named-pipe}
+  - {id: api, kind: saas-service, language: typescript, entrypoint: dist/api.js, image: 'registry.example.com/team/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', transport: https}
+  - {id: ui, kind: web-extension, language: javascript, entrypoint: dist/ui.js, origin: 'https://calendar.modules.example.com', transport: https}
+"#;
+
+fn portable_manifest() -> String {
+    full_manifest().replace(
+        "runtime:\n  kind: node\n  language: typescript\n  entrypoint: dist/index.js\n",
+        PROFILES,
+    )
+}
+
+#[test]
+fn accepts_all_portable_profiles_and_service_transports() {
+    for transport in ["named-pipe", "unix-socket"] {
+        let fixture = ManifestFixture::new(&portable_manifest().replace("named-pipe", transport));
+        let manifest = ModuleManifest::load(fixture.path()).unwrap();
+        assert!(manifest.validate().is_valid());
+    }
+}
+
+#[test]
+fn rejects_mixed_duplicate_or_unsafe_profiles() {
+    for yaml in [
+        format!("{}{PROFILES}", full_manifest()),
+        portable_manifest().replace("id: ui,", "id: api,"),
+        portable_manifest().replace("named-pipe", "stdio"),
+        portable_manifest().replace("sha256:", "sha512:"),
+        portable_manifest().replace("calendar.modules.example.com", "cloud.belf.uz"),
+        portable_manifest().replace("https://calendar", "http://calendar"),
+        portable_manifest().replace("dist/ui.js", "../ui.js"),
+        portable_manifest().replace("id: ui,", "id: ui, price: 10,"),
+    ] {
+        let fixture = ManifestFixture::new(&yaml);
+        assert!(
+            !ModuleManifest::load(fixture.path()).is_ok_and(|m| m.validate().is_valid()),
+            "{yaml}"
+        );
+    }
+}
+
+#[test]
+fn normalizes_every_legacy_kind_without_inventing_deployment_approval() {
+    use belf_sdk::{ExecutionProfileKind, ExecutionTransport, ServiceLifecycle};
+    for kind in ["native", "node", "remote", "wasm"] {
+        let fixture =
+            ManifestFixture::new(&full_manifest().replace("kind: node", &format!("kind: {kind}")));
+        let manifest = ModuleManifest::load(fixture.path()).unwrap();
+        let profiles = manifest.normalized_execution_profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        let profile = &profiles[0];
+        assert_eq!(profile.entrypoint, "dist/index.js");
+        assert_eq!(profile.image, None);
+        if kind == "native" {
+            assert_eq!(profile.kind, ExecutionProfileKind::NativeSidecar);
+            assert_eq!(profile.transport, ExecutionTransport::Stdio);
+            assert_eq!(profile.lifecycle, Some(ServiceLifecycle::ChildProcess));
+        } else {
+            assert_eq!(profile.legacy_runtime_kind.as_deref(), Some(kind));
+            assert_eq!(profile.lifecycle, None);
+        }
+    }
+}
+
+#[test]
+fn profiles_are_checked_even_when_constructed_without_schema_validation() {
+    let fixture = ManifestFixture::new(&portable_manifest());
+    let mut manifest = ModuleManifest::load(fixture.path()).unwrap();
+    let normalized = manifest.normalized_execution_profiles().unwrap();
+    assert_eq!(normalized[0].id, "api");
+    assert_eq!(
+        manifest.execution_profiles.as_ref().unwrap()[0].id,
+        "windows"
+    );
+    manifest.execution_profiles.as_mut().unwrap()[1].legacy_runtime_kind = Some("node".into());
+    assert!(
+        manifest
+            .normalized_execution_profiles()
+            .unwrap_err()
+            .has_code("BELF-EXECUTION-PROFILE")
+    );
+    manifest.execution_profiles = Some(vec![]);
+    assert!(manifest.normalized_execution_profiles().is_err());
+    manifest.execution_profiles = None;
+    assert!(manifest.normalized_execution_profiles().is_err());
+    assert!(
+        serde_yaml::from_str::<ModuleManifest>(&format!("{}runtime: null\n", portable_manifest()))
+            .is_err()
+    );
+}
+
+#[test]
+fn rejects_ambiguous_child_profiles_before_registry_generation() {
+    let yaml = portable_manifest().replace(
+        "system-service, transport: named-pipe",
+        "child-process, transport: stdio",
+    );
+    let fixture = ManifestFixture::new(&yaml);
+    let mut manifest = ModuleManifest::load(fixture.path()).unwrap();
+    let profiles = manifest.execution_profiles.as_mut().unwrap();
+    let mut other = profiles[0].clone();
+    other.id = "second-child".into();
+    profiles.push(other);
+    assert!(manifest.validate().has_code("BELF-EXECUTION-PROFILE"));
+    assert!(manifest.normalized_execution_profiles().is_err());
+}

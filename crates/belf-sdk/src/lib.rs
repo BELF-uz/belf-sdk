@@ -17,8 +17,8 @@ mod templates;
 pub mod validation;
 
 pub use belf_module_protocol::{
-    FrameError, FrameReader, ProtocolEnvelope as RuntimeProtocolEnvelope, ProtocolViolation,
-    write_frame,
+    ExecutionProfile, ExecutionProfileKind, ExecutionTransport, FrameError, FrameReader,
+    ProtocolEnvelope as RuntimeProtocolEnvelope, ProtocolViolation, ServiceLifecycle, write_frame,
 };
 pub use contract::{
     CommandContract, ContractEvent, ContractField, ContractLoadError, ContractType, ModuleContract,
@@ -34,7 +34,7 @@ pub use package::{PackageError, PackageFile, PackageResult, package_module};
 pub use protocol::{MessageKind, ProtocolEnvelope};
 pub use registry::{
     Registry, RegistryClientRequirements, RegistryCompatibility, RegistryError, RegistryFrontend,
-    RegistryModule, RegistryRoute, RegistryRuntime, build_registry,
+    RegistryModule, RegistryRoute, build_registry,
 };
 pub use resource::{
     ResourceError, ResourceKind, ResourceKindParseError, ResourceResult, add_resource,

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Write};
 use std::path::{Component, Path, PathBuf};
@@ -10,7 +10,7 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
-use crate::path_safety::{create_directory_all_without_symlinks, ensure_within, portable_relative};
+use crate::path_safety::{create_directory_all_without_symlinks, portable_relative};
 use crate::{
     ManifestLoadError, ModuleManifest, ValidationLevel, ValidationReport, render_human_report,
     validate_module,
@@ -39,21 +39,18 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         return Err(invalid_module(validation));
     }
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml"))?;
-    let runtime_entrypoint = platform_runtime_entrypoint(
-        &manifest.runtime.entrypoint,
-        cfg!(windows) && manifest.runtime.kind == "native",
-    );
-    let runtime_relative = Path::new(&runtime_entrypoint);
-    ensure_within(&root, runtime_relative).map_err(|_| PackageError::UnsafePath {
-        path: runtime_entrypoint.clone(),
-    })?;
-    match fs::symlink_metadata(root.join(runtime_relative)) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        _ => {
-            return Err(PackageError::MissingRuntimeArtifact {
-                path: runtime_entrypoint,
-            });
+    let profiles = manifest
+        .normalized_execution_profiles()
+        .map_err(invalid_module)?;
+    let mut entrypoints = BTreeSet::new();
+    let mut executables = BTreeSet::new();
+    for profile in profiles {
+        let native = profile.kind == crate::ExecutionProfileKind::NativeSidecar;
+        let path = platform_runtime_entrypoint(&profile.entrypoint, cfg!(windows) && native);
+        if native || manifest.runtime.is_some() {
+            executables.insert(path.clone());
         }
+        entrypoints.insert(path);
     }
     let output = resolve_output(&root, output)?;
     ensure_output_directory(&output)?;
@@ -63,6 +60,11 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     let mut entries = BTreeMap::new();
     collect_entries(&root, &root, &archive_path, &mut entries)?;
     reject_normalized_collisions(&entries)?;
+    for path in entrypoints {
+        if !entries.contains_key(&path) {
+            return Err(PackageError::MissingRuntimeArtifact { path });
+        }
+    }
     if entries
         .keys()
         .any(|path| path.eq_ignore_ascii_case("SHA256SUMS"))
@@ -77,7 +79,7 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         .collect::<String>();
     entries.insert("SHA256SUMS".to_owned(), checksums.into_bytes());
 
-    let archive = create_archive(&entries, &runtime_entrypoint)?;
+    let archive = create_archive(&entries, &executables)?;
     replace_archive(&archive_path, &archive)?;
     let files = entries
         .iter()
@@ -207,7 +209,7 @@ fn collect_entries(
 
 fn create_archive(
     entries: &BTreeMap<String, Vec<u8>>,
-    runtime_entrypoint: &str,
+    executables: &BTreeSet<String>,
 ) -> Result<Vec<u8>, PackageError> {
     let cursor = Cursor::new(Vec::new());
     let mut writer = ZipWriter::new(cursor);
@@ -217,7 +219,7 @@ fn create_archive(
         .compression_method(CompressionMethod::Stored)
         .last_modified_time(timestamp);
     for (path, contents) in entries {
-        let permissions = if path == runtime_entrypoint {
+        let permissions = if executables.contains(path) {
             0o755
         } else {
             0o644
@@ -414,4 +416,16 @@ mod platform_path_tests {
             "runtime/index.js"
         );
     }
+}
+
+#[test]
+fn rejects_case_folded_collisions_on_every_filesystem() {
+    let entries = BTreeMap::from([
+        ("Readme.txt".into(), b"first".to_vec()),
+        ("README.TXT".into(), b"second".to_vec()),
+    ]);
+    assert!(matches!(
+        reject_normalized_collisions(&entries),
+        Err(PackageError::DuplicatePath { .. })
+    ));
 }

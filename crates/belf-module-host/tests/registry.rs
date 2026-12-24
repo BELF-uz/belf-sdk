@@ -195,3 +195,26 @@ fn ignores_non_native_entries_but_rejects_unsafe_native_entrypoints() {
         Err(RegistryError::UnsafeRegistryPath { field, .. }) if field == "runtime.entrypoint"
     ));
 }
+
+#[test]
+fn only_launches_child_stdio_and_rejects_mixed_registries() {
+    let temp = TestDirectory::new("profiles");
+    let load = |m| RuntimeRegistry::load(&temp.registry(&registry(vec![m])), &current_core());
+    let mut m = module("calendar", "^1", 1);
+    m["executionProfiles"] = json!([
+        {"id":"service","kind":"native-sidecar","transport":"named-pipe","lifecycle":"system-service","language":"csharp","entrypoint":"bin/service"},
+        {"id":"ui","kind":"web-extension","transport":"https","language":"javascript","entrypoint":"dist/ui.js","origin":"https://calendar.modules.example.com"}
+    ]);
+    assert!(load(m.clone()).is_err());
+    m.as_object_mut().unwrap().remove("runtime");
+    assert!(load(m.clone()).unwrap().modules.is_empty());
+    m["executionProfiles"][0]["transport"] = json!("stdio");
+    assert!(load(m.clone()).is_err());
+    m["executionProfiles"][0]["lifecycle"] = json!("child-process");
+    assert_eq!(
+        load(m.clone()).unwrap().modules[0].runtime.entrypoint,
+        Path::new("bin/service")
+    );
+    m["executionProfiles"][1]["id"] = json!("service");
+    assert!(load(m).is_err());
+}

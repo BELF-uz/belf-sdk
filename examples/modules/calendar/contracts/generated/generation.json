@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "generatorVersion": "0.1.0",
   "moduleId": "calendar",
-  "sourceHash": "a36ef9467300abbd730d7a11cf3da764d92a6a5d3c5e0964d57e1f388a9facd1",
+  "sourceHash": "abc0c5f94dbfbf167f3e4b2f7d8d4215e52bf90bad7083fd1e688fe7857ba5b8",
   "files": {
-    "Contracts.cs": "0d94210a64b39ed1b297de41259d1b92f8b15bb4a285429f3b3814a8dba017cb",
-    "contracts.go": "2b1925bb0187c794eab403d44cff0791426b0197ec54cfd6588a96ac39d7f347",
-    "contracts.rs": "279f69f85cf579677814ba947926e6d9c37801838ac3b0257a792aed2419cc4a",
-    "contracts.ts": "4698e121bb34a9a162750c7043538e7f71f05fb84c425593e5cc7e599652b0df"
+    "Contracts.cs": "dd58512a2f42699a67a1069e1d8ce4503a5b33e4214b0adea304a88d70519ac2",
+    "contracts.go": "4f5da44fa509b560732de368fff7410e09d2a32113cde923908c7f24f0b8b2ab",
+    "contracts.rs": "d337a1b368347d7dc6a1054d11ca3cba1a3696636dccf11dfa7760ce838693d5",
+    "contracts.ts": "0723c85f7ef72300651c65d6aff723a46887f3d8dcc74c4f2ea1440ec7de7796"
   }
 }

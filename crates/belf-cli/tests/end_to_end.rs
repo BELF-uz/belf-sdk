@@ -157,15 +157,15 @@ fn smoke_test_packaged_runtime(archive_path: &Path, destination: &Path) {
     }
 
     let manifest = ModuleManifest::load(&destination.join("belf.module.yaml")).unwrap();
-    let mut command = match manifest.runtime.kind.as_str() {
+    let mut command = match manifest.runtime.as_ref().unwrap().kind.as_str() {
         "node" => {
             let mut command = Command::new("node");
-            command.arg(&manifest.runtime.entrypoint);
+            command.arg(&manifest.runtime.as_ref().unwrap().entrypoint);
             command
         }
         "native" => {
             let mut command = Command::new("dotnet");
-            command.arg(&manifest.runtime.entrypoint);
+            command.arg(&manifest.runtime.as_ref().unwrap().entrypoint);
             command
         }
         kind => panic!("unsupported packaged runtime in end-to-end test: {kind}"),
