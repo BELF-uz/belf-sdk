@@ -34,16 +34,23 @@ uniform `docs/MODULE.md`, and preset-specific source files. By default it create
 `<current-directory>/<id>`. `--in-place` requires the current destination to be
 empty.
 
-Presets and their v1 language/runtime defaults:
+Presets, their languages and the execution profile the manifest declares:
 
-| Preset | Language | Runtime | Frontend |
+| Preset | Language | Profile | Frontend |
 | --- | --- | --- | --- |
-| `fullstack` | TypeScript | Node | yes |
-| `backend` | TypeScript | Node | no |
-| `frontend` | TypeScript | Node | yes |
-| `native` | C# (default), Rust, Go, Python, Java, Kotlin | native process | no |
-| `wasm` | Rust | WASM | no |
-| `integration` | JSON descriptor | remote | no |
+| `fullstack` | TypeScript | `server`: `worker`, `runtime/index.js` | yes |
+| `backend` | TypeScript | `server`: `worker`, `runtime/index.js` | no |
+| `frontend` | TypeScript | `server`: `worker`, `runtime/index.js` | yes |
+| `native` | C# (default), Rust, Go, Python, Java, Kotlin | `desktop`: `native-sidecar`, stdio child process | no |
+| `wasm` | Rust | `server`: `worker`, `dist/<id>.wasm` | no |
+| `integration` | JSON descriptor | legacy `runtime` of kind `remote` | no |
+
+The TypeScript worker in `runtime/index.js` default-exports a `fetch` handler
+that takes one Module Protocol v1 envelope per `POST` and answers with the
+result envelope. It uses Web APIs only, because SaaS runs it in Workers for
+Platforms and self-hosted installations in `workerd`; `npm test` exercises it
+through `fetch` under Node.js. An integration describes a service BELF does
+not host, so it keeps the legacy `runtime`.
 
 Use [execution profiles](execution-profiles.md) to describe deployment after scaffolding. This CLI uses `--preset` for creation.
 

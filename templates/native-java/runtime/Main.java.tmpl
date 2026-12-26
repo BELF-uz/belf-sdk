@@ -30,6 +30,8 @@ public final class Main {
             return;
         }
 
+        // --stdio: announce readiness, then answer one frame per input line.
+        out.println(Protocol.json().writeValueAsString(Protocol.ready()));
         BufferedReader input =
                 new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String line;

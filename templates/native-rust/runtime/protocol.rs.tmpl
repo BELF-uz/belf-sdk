@@ -1,4 +1,7 @@
 //! Module Protocol v1 handling for the stdio runtime.
+//!
+//! Absent optional members such as `organizationId`, `deviceId`, and
+//! `idempotencyKey` are omitted; hosts reject `null` for them.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,36 +9,72 @@ use serde_json::{Value, json};
 
 use crate::service::MODULE_ID;
 
-/// Answers one Module Protocol v1 request envelope.
-pub fn handle_envelope(envelope: &Value) -> Result<Value, String> {
-    if envelope["protocolVersion"] != 1 || envelope["kind"] != "health" {
-        return Err("runtime accepts a Module Protocol v1 health request".to_owned());
-    }
-    let message_id = envelope["messageId"].as_str().unwrap_or_default();
-    Ok(json!({
+/// The message the host waits for before it sends the first command.
+pub fn ready_message() -> Value {
+    json!({
         "protocolVersion": 1,
-        "messageId": format!("{message_id}:result"),
+        "messageId": "ready",
         "moduleId": MODULE_ID,
-        "organizationId": null,
         "kind": "health",
-        "name": format!("{MODULE_ID}.health"),
+        "name": "ready",
         "timestamp": now(),
-        "idempotencyKey": null,
-        "payload": { "status": "ok" },
-    }))
+        "payload": { "status": "ready" },
+    })
 }
 
-/// The request a host sends to check that the module is ready.
+/// Answers one Module Protocol v1 request envelope.
+pub fn handle_envelope(envelope: &Value) -> Result<Value, String> {
+    if envelope["protocolVersion"] != 1 || envelope["moduleId"] != MODULE_ID {
+        return Err(format!(
+            "runtime accepts Module Protocol v1 envelopes for {MODULE_ID}"
+        ));
+    }
+    let message_id = envelope["messageId"].as_str().unwrap_or_default();
+    match envelope["kind"].as_str() {
+        Some("health") => Ok(json!({
+            "protocolVersion": 1,
+            "messageId": format!("{message_id}:health"),
+            "moduleId": MODULE_ID,
+            "kind": "health",
+            "name": format!("{MODULE_ID}.health"),
+            "timestamp": now(),
+            "payload": { "status": "ok" },
+        })),
+        Some("command") => {
+            // The contract declares no commands yet. Every command gets an
+            // error that reuses its messageId and organization/device context.
+            let mut response = json!({
+                "protocolVersion": 1,
+                "messageId": message_id,
+                "moduleId": MODULE_ID,
+                "kind": "error",
+                "name": format!("{MODULE_ID}.unknown-command"),
+                "timestamp": now(),
+                "payload": { "command": envelope["name"] },
+            });
+            for field in ["organizationId", "deviceId"] {
+                if let Some(value) = envelope.get(field) {
+                    response[field] = value.clone();
+                }
+            }
+            Ok(response)
+        }
+        _ => Err(format!(
+            "runtime does not accept {} messages",
+            envelope["kind"]
+        )),
+    }
+}
+
+/// A health request, used by `--self-test` and `--health`.
 pub fn health_request() -> Value {
     json!({
         "protocolVersion": 1,
         "messageId": "health-check",
         "moduleId": MODULE_ID,
-        "organizationId": null,
         "kind": "health",
         "name": format!("{MODULE_ID}.health"),
         "timestamp": now(),
-        "idempotencyKey": null,
         "payload": {},
     })
 }

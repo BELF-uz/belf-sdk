@@ -47,9 +47,11 @@ portable module-relative paths. A profile ID is local to a module.
 
 Server code is a `worker` by default. A worker bundle is uploaded as packaged
 and runs in an isolate, so it starts quickly and costs nothing while idle.
-TypeScript and JavaScript produce `.js` directly. Rust and Go (through
-TinyGo) compile to `.wasm`; Python and C# WebAssembly builds are still
-previews.
+TypeScript and JavaScript produce `.js` directly, and `belf module new
+--preset backend` scaffolds such a worker. Rust and Go (through TinyGo) can
+compile to `.wasm`, which the host runs through its own JavaScript shim; that
+host-to-WASM interface is not defined yet, so WASM workers are not ready for
+production. Python and C# WebAssembly builds are previews.
 
 Use `saas-service` only when a worker cannot serve the module, for example
 for a long-running process, a native library or more memory than an isolate

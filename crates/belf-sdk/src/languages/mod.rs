@@ -186,12 +186,6 @@ pub(crate) struct SourceFile {
     pub contents: String,
 }
 
-/// The scaffold target for a module's manifest `runtime.language` and
-/// `runtime.kind`.
-pub(crate) fn target(language: &str, kind: &str) -> Option<&'static RuntimeTarget> {
-    find(language).and_then(|pack| pack.runtime(kind))
-}
-
 pub(crate) fn all() -> impl Iterator<Item = &'static LanguagePack> {
     PACKS.iter().copied()
 }

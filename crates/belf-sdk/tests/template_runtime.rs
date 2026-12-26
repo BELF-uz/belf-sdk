@@ -1,5 +1,6 @@
-//! Runs scaffolded module runtimes through the native host, the same path an
-//! installed client uses, so template protocol drift fails here.
+//! Runs the scaffolded C# module runtime through the native host, the same
+//! path an installed client uses, so template protocol drift fails here. The
+//! other native languages are covered by `belf-cli/tests/native_languages.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -145,28 +146,6 @@ fn exercise(modules_root: &Path, descriptor: &RuntimeModule) {
     assert_eq!(response.organization_id.as_deref(), Some("org_template"));
     assert_eq!(response.device_id.as_deref(), Some("device_template"));
     assert_eq!(process.shutdown().unwrap(), ShutdownOutcome::Graceful);
-}
-
-#[test]
-fn typescript_runtime_template_runs_under_the_native_host() {
-    if !tool_available("node") {
-        eprintln!("skipping: node is not installed");
-        return;
-    }
-    let temp = TestDirectory::new("typescript");
-    let root = scaffold_module(ScaffoldOptions {
-        module_id: "calendar".to_owned(),
-        preset: Preset::Backend,
-        language: None,
-        destination: temp.0.join("calendar"),
-        in_place: true,
-    })
-    .unwrap()
-    .root;
-    let modules_root = temp.0.join("modules");
-    let descriptor = install(&root, &modules_root);
-
-    exercise(&modules_root, &descriptor);
 }
 
 #[test]

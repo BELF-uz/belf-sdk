@@ -1,19 +1,43 @@
 import unittest
 
-from runtime.protocol import handle_envelope, health_request
+from runtime.protocol import handle_envelope, health_request, ready_message
 from services.{{snake_id}}_service import MODULE_ID, describe
 
 
 class RuntimeTest(unittest.TestCase):
+    def test_announces_readiness_without_null_members(self) -> None:
+        ready = ready_message()
+        self.assertEqual(ready["kind"], "health")
+        self.assertEqual(ready["name"], "ready")
+        self.assertEqual(ready["payload"], {"status": "ready"})
+        for member in ("organizationId", "deviceId", "idempotencyKey"):
+            self.assertNotIn(member, ready)
+
     def test_answers_health_requests(self) -> None:
         response = handle_envelope(health_request())
         self.assertEqual(response["moduleId"], MODULE_ID)
-        self.assertEqual(response["messageId"], "health-check:result")
+        self.assertEqual(response["messageId"], "health-check:health")
         self.assertEqual(response["payload"], {"status": "ok"})
 
-    def test_rejects_requests_it_does_not_handle(self) -> None:
+    def test_answers_an_undeclared_command_with_a_correlated_error(self) -> None:
         request = health_request()
-        request["kind"] = "command"
+        request.update(
+            kind="command",
+            name=f"{MODULE_ID}.missing",
+            organizationId="org-1",
+            deviceId="device-1",
+            idempotencyKey="idem-1",
+        )
+        response = handle_envelope(request)
+        self.assertEqual(response["kind"], "error")
+        self.assertEqual(response["messageId"], "health-check")
+        self.assertEqual(response["name"], f"{MODULE_ID}.unknown-command")
+        self.assertEqual(response["organizationId"], "org-1")
+        self.assertEqual(response["deviceId"], "device-1")
+
+    def test_rejects_envelopes_for_another_module(self) -> None:
+        request = health_request()
+        request["moduleId"] = "another-module"
         with self.assertRaises(ValueError):
             handle_envelope(request)
 

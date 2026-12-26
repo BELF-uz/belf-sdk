@@ -81,7 +81,7 @@ the kinds it supports and ignores the rest.
 
 | Profile kind | SaaS | Self-hosted | Employee computer | Host needs |
 | --- | --- | --- | --- | --- |
-| `worker` | Cloudflare Workers for Platforms script | `workerd` next to the Node.js backend | — | Upload the packaged `.js`, `.mjs` or `.wasm` bundle unchanged; bind only the capabilities the module was approved for. |
+| `worker` | Cloudflare Workers for Platforms script | `workerd` next to the Node.js backend | — | Upload a packaged `.js` or `.mjs` bundle unchanged; wrap a `.wasm` entrypoint in the host's JavaScript shim. Bind only the capabilities the module was approved for. |
 | `saas-service` | Cloudflare Containers, started from a Worker | Docker or another OCI runtime | — | BELF CI builds the image from the package's `dockerfile` and records its digest; the author never supplies an image. |
 | `web-extension` | Sandboxed iframe | Sandboxed iframe | — | Assign an isolated origin on a registrable domain separate from the application, for example `https://<module>.<sandbox-domain>`. |
 | `native-sidecar` | — | — | BELF Client child process or system service | Pick the executable from `platforms` by runtime identifier, or the shared `entrypoint`; see [native supervision](#native-runtime-supervision). |

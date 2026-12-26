@@ -1,10 +1,14 @@
-import { pathToFileURL } from "node:url";
-import readline from "node:readline";
+// The module's worker. BELF SaaS runs it in Cloudflare Workers for Platforms
+// and self-hosted installations run it in workerd, so it uses Web APIs only:
+// no `node:` imports, no file system and no process.
+//
+// The host sends one Module Protocol v1 envelope per POST request and expects
+// the result or error envelope as the JSON response.
 
 const MODULE_ID = "calendar";
 
-// Module Protocol v1 omits absent optional fields such as `organizationId`,
-// `deviceId`, and `idempotencyKey`; hosts reject `null` for them.
+// Absent optional members such as `organizationId`, `deviceId`, and
+// `idempotencyKey` are omitted; hosts reject `null` for them.
 function envelope(fields) {
   return {
     protocolVersion: 1,
@@ -12,16 +16,6 @@ function envelope(fields) {
     timestamp: new Date().toISOString(),
     ...fields,
   };
-}
-
-// The host waits for this message before it sends the first command.
-export function readyMessage() {
-  return envelope({
-    messageId: "ready",
-    kind: "health",
-    name: "ready",
-    payload: { status: "ready" },
-  });
 }
 
 export function handleEnvelope(request) {
@@ -53,39 +47,28 @@ export function handleEnvelope(request) {
   throw new Error(`runtime does not accept ${request.kind} messages`);
 }
 
-function healthRequest() {
-  return envelope({
-    messageId: "health-check",
-    kind: "health",
-    name: `${MODULE_ID}.health`,
-    payload: {},
+function json(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json" },
   });
 }
 
-function writeFrame(message) {
-  process.stdout.write(`${JSON.stringify(message)}\n`);
-}
-
-async function main() {
-  if (process.argv.includes("--self-test") || process.argv.includes("--health")) {
-    const response = handleEnvelope(healthRequest());
-    if (response.moduleId !== MODULE_ID || response.payload.status !== "ok") {
-      throw new Error("runtime self-test failed");
+export default {
+  async fetch(request) {
+    if (request.method !== "POST") {
+      return new Response(null, { status: 405, headers: { allow: "POST" } });
     }
-    writeFrame(response);
-    return;
-  }
-
-  // `--stdio`: announce readiness, then answer one frame per input line.
-  writeFrame(readyMessage());
-  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-  for await (const line of input) {
-    if (line.trim()) {
-      writeFrame(handleEnvelope(JSON.parse(line)));
+    let envelope;
+    try {
+      envelope = await request.json();
+    } catch {
+      return json({ error: "expected a JSON Module Protocol v1 envelope" }, 400);
     }
-  }
-}
-
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  await main();
-}
+    try {
+      return json(handleEnvelope(envelope));
+    } catch (error) {
+      return json({ error: error.message }, 400);
+    }
+  },
+};

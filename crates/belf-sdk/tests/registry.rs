@@ -282,11 +282,18 @@ fn scaffold_outside(temp: &TestDirectory, label: &str, id: &str) -> PathBuf {
 #[test]
 fn registry_normalizes_legacy_and_sorts_profiles_without_runtime() {
     let temp = TestDirectory::new("profiles");
-    temp.scaffold("alpha");
+    // A module written before execution profiles still declares `runtime`.
+    let alpha = temp.scaffold("alpha").join("belf.module.yaml");
+    let mut legacy: serde_json::Value =
+        serde_yaml::from_str(&fs::read_to_string(&alpha).unwrap()).unwrap();
+    let entrypoint = legacy["executionProfiles"][0]["entrypoint"].clone();
+    legacy.as_object_mut().unwrap().remove("executionProfiles");
+    legacy["runtime"] =
+        serde_json::json!({"kind": "node", "language": "typescript", "entrypoint": entrypoint});
+    fs::write(&alpha, serde_yaml::to_string(&legacy).unwrap()).unwrap();
     let path = temp.scaffold("beta").join("belf.module.yaml");
     let mut module: serde_json::Value =
         serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    module.as_object_mut().unwrap().remove("runtime");
     module["executionProfiles"] = serde_json::json!([
         {"id":"web","kind":"web-extension","transport":"https","language":"typescript","entrypoint":"frontend/index.jsx"},
         {"id":"desktop","kind":"native-sidecar","transport":"stdio","lifecycle":"child-process","language":"rust","entrypoint":"bin/beta"}

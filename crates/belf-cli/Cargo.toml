@@ -17,6 +17,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 assert_cmd = "2.0"
+belf-module-host = { path = "../belf-module-host" }
+belf-module-protocol = { path = "../belf-module-protocol" }
 predicates = "3.1"
 serde_yaml.workspace = true
 zip.workspace = true

@@ -35,9 +35,13 @@ func run(arguments []string) error {
 		return json.NewEncoder(os.Stdout).Encode(response)
 	}
 
+	// --stdio: announce readiness, then answer one frame per input line.
+	encoder := json.NewEncoder(os.Stdout)
+	if err := encoder.Encode(protocol.Ready()); err != nil {
+		return err
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	encoder := json.NewEncoder(os.Stdout)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {

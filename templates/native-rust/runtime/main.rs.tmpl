@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
-use belf_module::protocol::{handle_envelope, health_request};
+use belf_module::protocol::{handle_envelope, health_request, ready_message};
 use belf_module::service::MODULE_ID;
 
 fn main() -> ExitCode {
@@ -31,7 +31,10 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
+    // `--stdio`: announce readiness, then answer one frame per input line.
     let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{}", ready_message()).map_err(|error| error.to_string())?;
+    stdout.flush().map_err(|error| error.to_string())?;
     for line in io::stdin().lock().lines() {
         let line = line.map_err(|error| error.to_string())?;
         if line.trim().is_empty() {

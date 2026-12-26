@@ -20,6 +20,9 @@ fun main(args: Array<String>) {
         return
     }
 
+    // --stdio: announce readiness, then answer one frame per input line.
+    println(Protocol.encode(Protocol.ready()))
+    System.out.flush()
     for (line in generateSequence(::readlnOrNull)) {
         if (line.isBlank()) {
             continue

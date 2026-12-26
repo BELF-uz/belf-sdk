@@ -17,7 +17,7 @@ use crate::manifest::{
     RpcManifest, SubscribedEventManifest,
 };
 use crate::path_safety::{ensure_existing_parent_directories, ensure_within};
-use crate::{DerivedNames, ModuleId, ModuleManifest};
+use crate::{DerivedNames, ExecutionProfile, ExecutionProfileKind, ModuleId, ModuleManifest};
 
 static TRANSACTION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -452,23 +452,52 @@ fn resource_language(manifest: &ModuleManifest) -> Result<&str, ResourceError> {
     ))
 }
 
-/// The writers for the module's source language. A legacy runtime also
-/// selects the target; execution profiles use the language's first target
-/// that `belf module add` can extend.
+/// The scaffold target kind a profile was created from, if any.
+fn target_kind(profile: &ExecutionProfile) -> Option<&'static str> {
+    match profile.kind {
+        ExecutionProfileKind::NativeSidecar => Some("native"),
+        ExecutionProfileKind::Worker
+            if profile
+                .entrypoint
+                .as_deref()
+                .is_some_and(|entrypoint| entrypoint.ends_with(".wasm")) =>
+        {
+            Some("wasm")
+        }
+        ExecutionProfileKind::Worker => Some("node"),
+        ExecutionProfileKind::SaasService | ExecutionProfileKind::WebExtension => None,
+    }
+}
+
+/// The writers for the module's source language. A legacy runtime selects
+/// the target by kind, and so does the first profile that matches one of the
+/// language's targets. Otherwise the language's first target that `belf
+/// module add` can extend is used.
 fn source_templates(
     manifest: &ModuleManifest,
 ) -> Result<&'static ResourceTemplates, ResourceError> {
     let language = resource_language(manifest)?;
-    let templates = match &manifest.runtime {
-        Some(runtime) => {
-            languages::target(language, &runtime.kind).and_then(|target| target.resources.as_ref())
-        }
-        None => languages::find(language).and_then(|pack| {
-            pack.runtimes
+    let kinds: Vec<&str> = manifest
+        .runtime
+        .iter()
+        .map(|runtime| runtime.kind.as_str())
+        .chain(
+            manifest
+                .execution_profiles
                 .iter()
-                .find_map(|target| target.resources.as_ref())
-        }),
-    };
+                .flatten()
+                .filter_map(|profile| -> Option<&str> { target_kind(profile) }),
+        )
+        .collect();
+    let templates = languages::find(language).and_then(|pack| {
+        match kinds.iter().find_map(|kind| pack.runtime(kind)) {
+            Some(target) => target.resources.as_ref(),
+            None => pack
+                .runtimes
+                .iter()
+                .find_map(|target| target.resources.as_ref()),
+        }
+    });
     templates.ok_or_else(|| ResourceError::UnsupportedRuntime(language.to_owned()))
 }
 

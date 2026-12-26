@@ -1,21 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { handleEnvelope, readyMessage } from "../../runtime/index.js";
+import worker from "../../runtime/index.js";
 
-test("runtime announces readiness without null optional fields", () => {
-  const ready = readyMessage();
-
-  assert.equal(ready.kind, "health");
-  assert.equal(ready.name, "ready");
-  assert.equal(ready.payload.status, "ready");
-  assert.equal("organizationId" in ready, false);
-  assert.equal("deviceId" in ready, false);
-  assert.equal("idempotencyKey" in ready, false);
-});
-
-test("runtime exchanges a Module Protocol v1 health envelope", () => {
-  const response = handleEnvelope({
+function healthRequest() {
+  return {
     protocolVersion: 1,
     messageId: "test-health",
     moduleId: "{{module_id}}",
@@ -23,30 +12,50 @@ test("runtime exchanges a Module Protocol v1 health envelope", () => {
     name: "{{module_id}}.health",
     timestamp: "2026-12-19T00:00:00Z",
     payload: {},
-  });
+  };
+}
 
-  assert.equal(response.protocolVersion, 1);
-  assert.equal(response.moduleId, "{{module_id}}");
-  assert.equal(response.payload.status, "ok");
+function post(body) {
+  return worker.fetch(
+    new Request("https://module.invalid/", { method: "POST", body }),
+  );
+}
+
+test("worker answers a Module Protocol v1 health envelope", async () => {
+  const response = await post(JSON.stringify(healthRequest()));
+  assert.equal(response.status, 200);
+  const envelope = await response.json();
+  assert.equal(envelope.protocolVersion, 1);
+  assert.equal(envelope.messageId, "test-health:health");
+  assert.equal(envelope.moduleId, "{{module_id}}");
+  assert.equal(envelope.payload.status, "ok");
+  assert.equal("organizationId" in envelope, false);
 });
 
-test("runtime answers an undeclared command with a correlated error", () => {
-  const response = handleEnvelope({
-    protocolVersion: 1,
-    messageId: "test-command",
-    moduleId: "{{module_id}}",
-    organizationId: "org-1",
-    deviceId: "device-1",
-    kind: "command",
-    name: "{{module_id}}.missing",
-    timestamp: "2026-12-19T00:00:00Z",
-    idempotencyKey: "idem-1",
-    payload: {},
-  });
+test("worker answers an undeclared command with a correlated error", async () => {
+  const response = await post(
+    JSON.stringify({
+      ...healthRequest(),
+      messageId: "test-command",
+      organizationId: "org-1",
+      deviceId: "device-1",
+      kind: "command",
+      name: "{{module_id}}.missing",
+      idempotencyKey: "idem-1",
+    }),
+  );
+  assert.equal(response.status, 200);
+  const envelope = await response.json();
+  assert.equal(envelope.kind, "error");
+  assert.equal(envelope.messageId, "test-command");
+  assert.equal(envelope.organizationId, "org-1");
+  assert.equal(envelope.deviceId, "device-1");
+  assert.equal(envelope.name, "{{module_id}}.unknown-command");
+});
 
-  assert.equal(response.kind, "error");
-  assert.equal(response.messageId, "test-command");
-  assert.equal(response.organizationId, "org-1");
-  assert.equal(response.deviceId, "device-1");
-  assert.equal(response.name, "{{module_id}}.unknown-command");
+test("worker rejects other methods and malformed envelopes", async () => {
+  const get = await worker.fetch(new Request("https://module.invalid/"));
+  assert.equal(get.status, 405);
+  assert.equal((await post("not json")).status, 400);
+  assert.equal((await post(JSON.stringify({ protocolVersion: 2 }))).status, 400);
 });

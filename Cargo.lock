@@ -87,6 +87,8 @@ name = "belf-cli"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
+ "belf-module-host",
+ "belf-module-protocol",
  "belf-sdk",
  "clap",
  "predicates",

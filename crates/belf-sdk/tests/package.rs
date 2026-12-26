@@ -144,7 +144,6 @@ fn doctor_reports_required_and_optional_language_toolchains() {
 fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
     let temp = TestDirectory::new("inventory");
     let root = temp.strict_module();
-    let manifest = ModuleManifest::load(&root.join("belf.module.yaml")).unwrap();
     fs::create_dir_all(root.join("obj")).unwrap();
     fs::write(root.join("obj/restore-cache.json"), "machine-local").unwrap();
     fs::create_dir_all(root.join("src/example/bin/Debug")).unwrap();
@@ -207,13 +206,8 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
         assert_eq!(modified.second(), 0);
         assert_eq!(
             entry.unix_mode().map(|mode| mode & 0o777),
-            Some(
-                if entry_name == manifest.runtime.as_ref().unwrap().entrypoint {
-                    0o755
-                } else {
-                    0o644
-                }
-            ),
+            // A worker bundle is uploaded, never executed as a process.
+            Some(0o644),
             "unexpected archive mode for {}",
             entry_name
         );
@@ -326,7 +320,11 @@ fn packaging_requires_the_declared_runtime_artifact() {
     let temp = TestDirectory::new("runtime-artifact");
     let root = temp.strict_module();
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml")).unwrap();
-    let entrypoint = root.join(&manifest.runtime.as_ref().unwrap().entrypoint);
+    let declared = manifest.execution_profiles.as_ref().unwrap()[0]
+        .entrypoint
+        .clone()
+        .unwrap();
+    let entrypoint = root.join(&declared);
     if entrypoint.exists() {
         fs::remove_file(&entrypoint).unwrap();
     }
@@ -334,11 +332,7 @@ fn packaging_requires_the_declared_runtime_artifact() {
     let error = package_module(&root, &temp.0.join("out")).unwrap_err();
 
     assert!(matches!(error, PackageError::MissingRuntimeArtifact { .. }));
-    assert!(
-        error
-            .to_string()
-            .contains(&manifest.runtime.as_ref().unwrap().entrypoint)
-    );
+    assert!(error.to_string().contains(&declared));
 }
 
 #[test]
