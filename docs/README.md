@@ -30,6 +30,8 @@ For a BELF host developer:
 5. [Database and Supabase](database-and-supabase.md)
 6. [Events and jobs](events-and-jobs.md)
 7. [Security model](security.md)
+8. [Execution profiles](execution-profiles.md)
+9. [Entitlement leases and integration status](entitlement-leases.md)
 
 For migration work:
 

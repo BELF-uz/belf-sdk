@@ -1,0 +1,10 @@
+# Digests, golden files and package hashes are computed over exact bytes,
+# so checkouts must keep LF endings on every OS (including Windows autocrlf).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.zip binary
+*.belf binary
+*.wasm binary

@@ -113,22 +113,27 @@ They do not change the wire contract.
 
 ## Registry and installed layout
 
-The registry is generated with `belf registry build`. A native runtime entry
-contains at least:
+The registry is generated with `belf registry build`. This excerpt shows the fields used for native selection. The full SDK registry also contains dependencies, permissions, routes and other contract metadata.
 
 ```json
 {
   "id": "employee-monitoring",
   "version": "0.1.0",
+  "directory": "employee-monitoring",
+  "manifest": "employee-monitoring/belf.module.yaml",
+  "contract": "employee-monitoring/contracts/module.contract.json",
   "compatibility": {
     "core": ">=1.0.0, <2.0.0",
     "protocol": 1
   },
-  "runtime": {
-    "kind": "native",
+  "executionProfiles": [{
+    "id": "desktop",
+    "kind": "native-sidecar",
     "language": "csharp",
-    "entrypoint": "bin/employee-monitoring"
-  }
+    "entrypoint": "bin/employee-monitoring",
+    "lifecycle": "child-process",
+    "transport": "stdio"
+  }]
 }
 ```
 
