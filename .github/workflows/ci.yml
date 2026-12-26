@@ -17,11 +17,16 @@ jobs:
   quality:
     runs-on: ubuntu-24.04
     steps:
+      # actions/checkout initializes SHA-1 repositories. Pre-create a SHA-256
+      # repository whose origin is the exact repository checkout fetches, so
+      # checkout reuses it, including for pull requests from forks.
       - name: Initialize SHA-256 checkout
         shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           git init --object-format=sha256 .
-          git remote add origin "https://github.com/${{ github.repository }}"
+          git remote add origin "https://github.com/${SOURCE_REPOSITORY}"
 
       - name: Check out named source branch
         uses: actions/checkout@v4

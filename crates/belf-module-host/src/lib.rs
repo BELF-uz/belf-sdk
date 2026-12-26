@@ -8,7 +8,8 @@ mod registry;
 pub use error::{ModuleHostError, TimeoutPhase};
 pub use install::{InstallError, InstalledModule};
 pub use process::{
-    HealthState, HostLimits, ModuleDiagnostics, ModuleHealth, ModuleProcess, ShutdownOutcome,
+    DEFAULT_INHERITED_ENVIRONMENT, HealthState, HostLimits, LaunchOptions, ModuleDiagnostics,
+    ModuleHealth, ModuleProcess, SessionScope, ShutdownOutcome,
 };
 pub use registry::{
     ClientRequirements, RegistryError, RuntimeCompatibility, RuntimeDescriptor, RuntimeModule,

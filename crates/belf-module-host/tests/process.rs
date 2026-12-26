@@ -5,8 +5,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use belf_module_host::{
-    HealthState, HostLimits, InstallError, InstalledModule, ModuleHostError, ModuleProcess,
-    RuntimeCompatibility, RuntimeDescriptor, RuntimeModule, ShutdownOutcome, TimeoutPhase,
+    HealthState, HostLimits, InstallError, InstalledModule, LaunchOptions, ModuleHostError,
+    ModuleProcess, RuntimeCompatibility, RuntimeDescriptor, RuntimeModule, SessionScope,
+    ShutdownOutcome, TimeoutPhase,
 };
 use belf_module_protocol::{MessageKind, ProtocolEnvelope};
 use serde_json::json;
@@ -124,6 +125,10 @@ fn limits() -> HostLimits {
     }
 }
 
+fn scope() -> SessionScope {
+    SessionScope::new("org_123", Some("device_123".to_owned()))
+}
+
 fn command(message_id: &str) -> ProtocolEnvelope {
     ProtocolEnvelope {
         protocol_version: 1,
@@ -142,7 +147,7 @@ fn command(message_id: &str) -> ProtocolEnvelope {
 #[test]
 fn waits_for_health_and_correlates_a_result() {
     let fixture = Fixture::new("normal");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
 
     assert_eq!(process.health().state, HealthState::Ready);
     let result = process.invoke(command("msg_1")).unwrap();
@@ -155,7 +160,7 @@ fn waits_for_health_and_correlates_a_result() {
 #[test]
 fn queues_an_unsolicited_id_only_event_while_waiting_for_a_result() {
     let fixture = Fixture::new("event");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
 
     process.invoke(command("msg_event")).unwrap();
     let events = process.events().unwrap();
@@ -172,7 +177,7 @@ fn queues_an_unsolicited_id_only_event_while_waiting_for_a_result() {
 fn rejects_a_handshake_from_the_wrong_module() {
     let fixture = Fixture::new("wrong-module");
 
-    let error = ModuleProcess::spawn(fixture.module(), limits()).unwrap_err();
+    let error = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -186,7 +191,7 @@ fn rejects_a_handshake_from_the_wrong_module() {
 #[test]
 fn times_out_a_command_and_marks_the_session_unhealthy() {
     let fixture = Fixture::new("timeout");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
 
     let error = process.invoke(command("msg_timeout")).unwrap_err();
 
@@ -203,7 +208,7 @@ fn times_out_a_command_and_marks_the_session_unhealthy() {
 #[test]
 fn reports_a_module_crash_without_hanging_the_host() {
     let fixture = Fixture::new("crash");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
 
     let error = process.invoke(command("msg_crash")).unwrap_err();
 
@@ -214,7 +219,7 @@ fn reports_a_module_crash_without_hanging_the_host() {
 #[test]
 fn bounds_stderr_diagnostics_and_reports_truncation() {
     let fixture = Fixture::new("stderr");
-    let process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(1);
 
     let diagnostics = loop {
@@ -233,7 +238,7 @@ fn bounds_stderr_diagnostics_and_reports_truncation() {
 #[test]
 fn detects_a_duplicate_terminal_response() {
     let fixture = Fixture::new("duplicate");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     process.invoke(command("msg_duplicate")).unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(1);
@@ -254,18 +259,18 @@ fn detects_a_duplicate_terminal_response() {
 #[test]
 fn distinguishes_graceful_and_forced_shutdown() {
     let graceful_fixture = Fixture::new("normal");
-    let mut graceful = ModuleProcess::spawn(graceful_fixture.module(), limits()).unwrap();
+    let mut graceful = ModuleProcess::spawn(graceful_fixture.module(), scope(), limits()).unwrap();
     assert_eq!(graceful.shutdown().unwrap(), ShutdownOutcome::Graceful);
 
     let forced_fixture = Fixture::new("force-shutdown");
-    let mut forced = ModuleProcess::spawn(forced_fixture.module(), limits()).unwrap();
+    let mut forced = ModuleProcess::spawn(forced_fixture.module(), scope(), limits()).unwrap();
     assert_eq!(forced.shutdown().unwrap(), ShutdownOutcome::Forced);
 }
 
 #[test]
 fn command_timeout_includes_a_blocked_stdin_write() {
     let fixture = Fixture::new("stalled-stdin");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     let mut request = command("msg_blocked_write");
     request.payload = json!({ "content": "x".repeat(900 * 1024) });
     let started = Instant::now();
@@ -286,7 +291,7 @@ fn command_timeout_includes_a_blocked_stdin_write() {
 #[test]
 fn closed_stdout_with_a_live_process_never_blocks_cleanup() {
     let fixture = Fixture::new("close-stdout");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     let started = Instant::now();
 
     let error = process.invoke(command("msg_closed_stdout")).unwrap_err();
@@ -298,7 +303,7 @@ fn closed_stdout_with_a_live_process_never_blocks_cleanup() {
 #[test]
 fn inherited_protocol_pipes_do_not_make_cleanup_unbounded() {
     let fixture = Fixture::new("inherited-pipes");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     let started = Instant::now();
 
     let _ = process.invoke(command("msg_inherited_pipes")).unwrap_err();
@@ -309,7 +314,7 @@ fn inherited_protocol_pipes_do_not_make_cleanup_unbounded() {
 #[test]
 fn fatal_peer_identity_error_terminates_the_session() {
     let fixture = Fixture::new("wrong-module-result");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
 
     let error = process.invoke(command("msg_wrong_module")).unwrap_err();
 
@@ -324,7 +329,7 @@ fn fatal_peer_identity_error_terminates_the_session() {
 #[test]
 fn rejects_an_idle_response_before_writing_the_next_command() {
     let fixture = Fixture::new("orphan");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     thread::sleep(Duration::from_millis(30));
 
     let error = process.invoke(command("future")).unwrap_err();
@@ -339,7 +344,7 @@ fn rejects_an_idle_response_before_writing_the_next_command() {
 #[test]
 fn rejects_a_result_for_another_organization() {
     let fixture = Fixture::new("wrong-organization");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
 
     let error = process.invoke(command("msg_wrong_org")).unwrap_err();
 
@@ -354,7 +359,7 @@ fn rejects_a_result_for_another_organization() {
 #[test]
 fn rejects_a_result_for_another_device() {
     let fixture = Fixture::new("wrong-device");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
 
     let error = process.invoke(command("msg_wrong_device")).unwrap_err();
 
@@ -370,7 +375,7 @@ fn rejects_a_result_for_another_device() {
 #[test]
 fn rejects_a_queued_duplicate_before_writing_another_command() {
     let fixture = Fixture::new("duplicate");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     process
         .invoke(command("msg_duplicate_before_next"))
         .unwrap();
@@ -389,7 +394,7 @@ fn rejects_a_queued_duplicate_before_writing_another_command() {
 #[test]
 fn deduplicates_events_by_message_and_idempotency_id() {
     let fixture = Fixture::new("event");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     process.invoke(command("msg_event_one")).unwrap();
     process.invoke(command("msg_event_two")).unwrap();
 
@@ -402,7 +407,7 @@ fn deduplicates_events_by_message_and_idempotency_id() {
 #[test]
 fn accepted_events_remain_drainable_after_process_exit() {
     let fixture = Fixture::new("event-then-exit");
-    let mut process = ModuleProcess::spawn(fixture.module(), limits()).unwrap();
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
     let error = process.invoke(command("msg_event_exit")).unwrap_err();
     assert!(matches!(error, ModuleHostError::Exited { code: Some(19) }));
 
@@ -419,13 +424,175 @@ fn bounds_frames_queued_by_a_noisy_module() {
     constrained.max_pending_frames = 2;
     constrained.max_queued_events = 2;
     constrained.max_frames_per_poll = 2;
-    let mut process = ModuleProcess::spawn(fixture.module(), constrained).unwrap();
-    thread::sleep(Duration::from_millis(50));
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), constrained).unwrap();
 
-    let error = process.events().unwrap_err();
+    // The module writes 100 events into a two-frame channel. Depending on
+    // scheduling, the first polls may still return accepted events before the
+    // overflow is observed, so poll until the bound is reported.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let error = loop {
+        match process.events() {
+            Err(error) => break error,
+            Ok(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+            Ok(_) => panic!("queue overflow was not reported"),
+        }
+    };
 
     assert!(matches!(error, ModuleHostError::QueueOverflow));
     assert_eq!(process.health().state, HealthState::Unhealthy);
+}
+
+#[test]
+fn idle_events_below_the_channel_bound_do_not_fail_the_next_command() {
+    let fixture = Fixture::new("idle-events");
+    let mut roomy = limits();
+    roomy.max_pending_frames = 64;
+    roomy.max_queued_events = 64;
+    roomy.max_frames_per_poll = 4;
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), roomy).unwrap();
+    // Let the 20 events land in the channel before the command drains it.
+    // The module writes them before its result, so the assertions below hold
+    // whether or not they arrived in time.
+    thread::sleep(Duration::from_millis(50));
+
+    let result = process.invoke(command("msg_after_idle_events")).unwrap();
+
+    assert_eq!(result.message_id, "msg_after_idle_events");
+    assert_eq!(process.events().unwrap().len(), 20);
+}
+
+#[test]
+fn an_error_response_carries_its_own_error_name() {
+    let fixture = Fixture::new("error");
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
+
+    let error = process.invoke(command("msg_error")).unwrap();
+
+    assert_eq!(error.kind, MessageKind::Error);
+    assert_eq!(error.message_id, "msg_error");
+    assert_eq!(error.name, "employee-monitoring.not-found");
+    assert_eq!(process.health().state, HealthState::Ready);
+}
+
+#[test]
+fn a_degraded_health_report_stops_command_dispatch() {
+    let fixture = Fixture::new("degraded");
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
+
+    process.invoke(command("msg_degraded")).unwrap();
+
+    assert_eq!(process.health().state, HealthState::Unhealthy);
+    assert!(matches!(
+        process.invoke(command("msg_after_degraded")),
+        Err(ModuleHostError::NotReady)
+    ));
+}
+
+#[test]
+fn rejects_a_command_outside_the_session_scope_without_failing_the_session() {
+    let fixture = Fixture::new("normal");
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
+    let mut other_organization = command("msg_other_org");
+    other_organization.organization_id = Some("org_other".to_owned());
+    let mut other_device = command("msg_other_device");
+    other_device.device_id = None;
+
+    assert!(matches!(
+        process.invoke(other_organization),
+        Err(ModuleHostError::OutOfScope {
+            field: "organizationId",
+            ..
+        })
+    ));
+    assert!(matches!(
+        process.invoke(other_device),
+        Err(ModuleHostError::OutOfScope {
+            field: "deviceId",
+            ..
+        })
+    ));
+    assert_eq!(fixture.command_count(), 0);
+    process.invoke(command("msg_in_scope")).unwrap();
+}
+
+#[test]
+fn an_event_for_another_organization_or_device_fails_the_session() {
+    for (mode, field) in [
+        ("event-other-organization", "organizationId"),
+        ("event-other-device", "deviceId"),
+    ] {
+        let fixture = Fixture::new(mode);
+        let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
+
+        let error = process.invoke(command("msg_scoped_event")).unwrap_err();
+
+        assert!(
+            matches!(&error, ModuleHostError::OutOfScope { field: actual, .. } if *actual == field),
+            "{mode}: unexpected error {error:?}"
+        );
+        assert_eq!(process.health().state, HealthState::Unhealthy);
+    }
+}
+
+#[test]
+fn the_module_starts_with_a_cleared_allowlisted_environment() {
+    assert!(
+        std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
+        "cargo test sets CARGO_MANIFEST_DIR for the host process"
+    );
+    let fixture = Fixture::new("environment");
+    let mut options = LaunchOptions::from(limits());
+    options
+        .environment
+        .push(("BELF_FIXTURE_EXTRA".to_owned(), "granted".to_owned()));
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), options).unwrap();
+
+    let report = process.invoke(command("msg_environment")).unwrap();
+
+    assert_eq!(
+        report.payload,
+        json!({ "path": true, "manifestDir": false, "extra": "granted" })
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn graceful_shutdown_stops_descendants_before_reaping_the_module() {
+    let fixture = Fixture::new("graceful-with-helper");
+    let mut process = ModuleProcess::spawn(fixture.module(), scope(), limits()).unwrap();
+    let pid_file = fixture.version_root().join("helper-pid");
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let helper: u32 = loop {
+        // The module writes the file after its ready handshake.
+        match fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|pid| pid.parse().ok())
+        {
+            Some(pid) => break pid,
+            None if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+            None => panic!("fixture did not record its helper"),
+        }
+    };
+
+    assert_eq!(process.shutdown().unwrap(), ShutdownOutcome::Graceful);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while process_is_running(helper) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !process_is_running(helper),
+        "helper {helper} outlived the module"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn process_is_running(process_id: u32) -> bool {
+    fs::read_to_string(format!("/proc/{process_id}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .and_then(|(_, rest)| rest.chars().next())
+            .is_some_and(|state| state != 'Z' && state != 'X')
+    })
 }
 
 #[test]
@@ -434,7 +601,7 @@ fn rechecks_disablement_and_executable_identity_at_launch() {
     let disabled = disabled_fixture.module();
     disabled_fixture.disable();
     assert!(matches!(
-        ModuleProcess::spawn(disabled, limits()),
+        ModuleProcess::spawn(disabled, scope(), limits()),
         Err(ModuleHostError::Install(InstallError::Disabled(id)))
             if id == "employee-monitoring"
     ));
@@ -443,7 +610,7 @@ fn rechecks_disablement_and_executable_identity_at_launch() {
     let replaced = replaced_fixture.module();
     replaced_fixture.replace_executable();
     assert!(matches!(
-        ModuleProcess::spawn(replaced, limits()),
+        ModuleProcess::spawn(replaced, scope(), limits()),
         Err(ModuleHostError::Install(InstallError::ExecutableChanged(_)))
     ));
 }
@@ -454,7 +621,7 @@ fn rejects_deadline_values_that_would_overflow_instant() {
     let mut invalid = limits();
     invalid.startup_timeout = Duration::MAX;
 
-    let error = ModuleProcess::spawn(fixture.module(), invalid).unwrap_err();
+    let error = ModuleProcess::spawn(fixture.module(), scope(), invalid).unwrap_err();
 
     assert!(matches!(error, ModuleHostError::InvalidLimits(_)));
 }

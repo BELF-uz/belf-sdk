@@ -18,7 +18,7 @@ pub enum ModuleHostError {
     Install(#[from] InstallError),
     #[error("invalid module host limits: {0}")]
     InvalidLimits(&'static str),
-    #[error("failed to start native module `{path}`: {source}")]
+    #[error("failed to start native module with `{path}`: {source}")]
     Spawn {
         path: PathBuf,
         #[source]
@@ -51,6 +51,13 @@ pub enum ModuleHostError {
     },
     #[error("module response device {actual:?} did not match pending device {expected:?}")]
     UnexpectedDevice {
+        expected: Option<String>,
+        actual: Option<String>,
+    },
+    #[error("message `{message_id}` {field} {actual:?} is outside the session scope {expected:?}")]
+    OutOfScope {
+        message_id: String,
+        field: &'static str,
         expected: Option<String>,
         actual: Option<String>,
     },

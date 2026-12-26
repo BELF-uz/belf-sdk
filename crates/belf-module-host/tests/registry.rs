@@ -76,6 +76,10 @@ fn current_core() -> Version {
     Version::parse("1.5.0").unwrap()
 }
 
+fn current_client() -> Version {
+    Version::parse("1.2.0").unwrap()
+}
+
 #[test]
 fn loads_a_sorted_compatible_native_registry() {
     let temp = TestDirectory::new("valid");
@@ -84,7 +88,7 @@ fn loads_a_sorted_compatible_native_registry() {
         module("employee-monitoring", ">=1.0.0, <2.0.0", 1),
     ]));
 
-    let loaded = RuntimeRegistry::load(&path, &current_core()).unwrap();
+    let loaded = RuntimeRegistry::load(&path, &current_core(), &current_client()).unwrap();
 
     assert_eq!(
         loaded
@@ -106,8 +110,12 @@ fn rejects_an_unsupported_registry_schema() {
 
     let mut unsupported_schema = registry(vec![]);
     unsupported_schema["schemaVersion"] = json!(3);
-    let error =
-        RuntimeRegistry::load(&temp.registry(&unsupported_schema), &current_core()).unwrap_err();
+    let error = RuntimeRegistry::load(
+        &temp.registry(&unsupported_schema),
+        &current_core(),
+        &current_client(),
+    )
+    .unwrap_err();
     assert!(matches!(error, RegistryError::UnsupportedSchema(3)));
 }
 
@@ -121,6 +129,7 @@ fn isolates_incompatible_modules_without_hiding_compatible_ones() {
             module("zeta-monitoring", ">=2.0.0", 1),
         ])),
         &current_core(),
+        &current_client(),
     )
     .unwrap();
 
@@ -152,7 +161,11 @@ fn rejects_unsorted_duplicate_or_unsafe_module_entries() {
         module("alpha", ">=1.0.0", 1),
     ]);
     assert!(matches!(
-        RuntimeRegistry::load(&temp.registry(&unsorted), &current_core()),
+        RuntimeRegistry::load(
+            &temp.registry(&unsorted),
+            &current_core(),
+            &current_client()
+        ),
         Err(RegistryError::UnsortedModules)
     ));
 
@@ -161,13 +174,13 @@ fn rejects_unsorted_duplicate_or_unsafe_module_entries() {
         module("alpha", ">=1.0.0", 1),
     ]);
     assert!(matches!(
-        RuntimeRegistry::load(&temp.registry(&duplicate), &current_core()),
+        RuntimeRegistry::load(&temp.registry(&duplicate), &current_core(), &current_client()),
         Err(RegistryError::DuplicateModule(id)) if id == "alpha"
     ));
 
     let unsafe_id = registry(vec![module("../monitoring", ">=1.0.0", 1)]);
     assert!(matches!(
-        RuntimeRegistry::load(&temp.registry(&unsafe_id), &current_core()),
+        RuntimeRegistry::load(&temp.registry(&unsafe_id), &current_core(), &current_client()),
         Err(RegistryError::InvalidModuleId(id)) if id == "../monitoring"
     ));
 }
@@ -183,6 +196,7 @@ fn ignores_non_native_entries_but_rejects_unsafe_native_entrypoints() {
             module("employee-monitoring", ">=1.0.0", 1),
         ])),
         &current_core(),
+        &current_client(),
     )
     .unwrap();
     assert_eq!(loaded.modules.len(), 1);
@@ -191,7 +205,7 @@ fn ignores_non_native_entries_but_rejects_unsafe_native_entrypoints() {
     let mut traversal = module("employee-monitoring", ">=1.0.0", 1);
     traversal["runtime"]["entrypoint"] = json!("../outside");
     assert!(matches!(
-        RuntimeRegistry::load(&temp.registry(&registry(vec![traversal])), &current_core()),
+        RuntimeRegistry::load(&temp.registry(&registry(vec![traversal])), &current_core(), &current_client()),
         Err(RegistryError::UnsafeRegistryPath { field, .. }) if field == "runtime.entrypoint"
     ));
 }
@@ -199,7 +213,13 @@ fn ignores_non_native_entries_but_rejects_unsafe_native_entrypoints() {
 #[test]
 fn only_launches_child_stdio_and_rejects_mixed_registries() {
     let temp = TestDirectory::new("profiles");
-    let load = |m| RuntimeRegistry::load(&temp.registry(&registry(vec![m])), &current_core());
+    let load = |m| {
+        RuntimeRegistry::load(
+            &temp.registry(&registry(vec![m])),
+            &current_core(),
+            &current_client(),
+        )
+    };
     let mut m = module("calendar", "^1", 1);
     m["executionProfiles"] = json!([
         {"id":"service","kind":"native-sidecar","transport":"named-pipe","lifecycle":"system-service","language":"csharp","entrypoint":"bin/service"},
@@ -222,7 +242,13 @@ fn only_launches_child_stdio_and_rejects_mixed_registries() {
 #[test]
 fn launches_only_the_executable_built_for_this_platform() {
     let temp = TestDirectory::new("platforms");
-    let load = |m| RuntimeRegistry::load(&temp.registry(&registry(vec![m])), &current_core());
+    let load = |m| {
+        RuntimeRegistry::load(
+            &temp.registry(&registry(vec![m])),
+            &current_core(),
+            &current_client(),
+        )
+    };
     let Some(platform) = belf_module_protocol::current_platform() else {
         return;
     };
@@ -249,4 +275,28 @@ fn launches_only_the_executable_built_for_this_platform() {
         .unwrap()
         .remove(platform);
     assert!(load(m).unwrap().modules.is_empty());
+}
+
+#[test]
+fn marks_a_module_unavailable_for_an_incompatible_client() {
+    let temp = TestDirectory::new("client-compatibility");
+    let mut future_client = module("employee-monitoring", ">=1.0.0, <2.0.0", 1);
+    future_client["clientRequirements"]["version"] = json!(">=2.0.0");
+    let loaded = RuntimeRegistry::load(
+        &temp.registry(&registry(vec![
+            module("calendar", ">=1.0.0, <2.0.0", 1),
+            future_client,
+        ])),
+        &current_core(),
+        &current_client(),
+    )
+    .unwrap();
+
+    assert_eq!(loaded.modules.len(), 1);
+    assert_eq!(loaded.modules[0].id, "calendar");
+    assert!(matches!(
+        &loaded.unavailable[0].reason,
+        UnavailableReason::IncompatibleClient { requirement, actual }
+            if requirement == ">=2.0.0" && actual == &current_client()
+    ));
 }

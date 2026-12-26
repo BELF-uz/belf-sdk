@@ -83,7 +83,9 @@ a later request. See [Native module runtime](native-module-runtime.md).
 
 Those runtime checks do not authenticate a publisher. The activation layer must
 verify the package signature and inventory before changing the active version
-pointer. Product code must also select a minimal process environment and OS
+pointer. The runtime starts each module from a cleared environment
+with an allowlist of variables, and binds the session to one organization and
+device. Product code must still choose any additional variables and the OS
 sandbox appropriate to each declared capability; the generic runtime cannot
 infer a module's required device or storage permissions.
 

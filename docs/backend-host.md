@@ -139,6 +139,7 @@ measurements justify the tighter coupling.
 For a native child process using [stdio](execution-profiles.md), the host should follow these steps.
 
 - resolve the exact packaged executable beneath the active version directory;
+- start it with a minimal, allowlisted environment;
 - reject disabled, mismatched, missing, traversing, or symlinked installations;
 - create private piped stdio and start the executable with `--stdio`;
 - authenticate or bind the channel to the spawned process;
