@@ -5,7 +5,10 @@
   "sourceHash": "abc0c5f94dbfbf167f3e4b2f7d8d4215e52bf90bad7083fd1e688fe7857ba5b8",
   "files": {
     "Contracts.cs": "dd58512a2f42699a67a1069e1d8ce4503a5b33e4214b0adea304a88d70519ac2",
+    "Contracts.java": "ed3bea1db5d86d911bc499da6cfda9eb4f7b8a02a83082b5c7fb6729387b7765",
+    "Contracts.kt": "349da6c10e8f336a91e3e765efa248567589f11365d032da31f981c30e63fd6c",
     "contracts.go": "4f5da44fa509b560732de368fff7410e09d2a32113cde923908c7f24f0b8b2ab",
+    "contracts.py": "d104fb43f9a7bec859da7db747f132e698d89ffddc49d5f51832d74d6ce21d74",
     "contracts.rs": "d337a1b368347d7dc6a1054d11ca3cba1a3696636dccf11dfa7760ce838693d5",
     "contracts.ts": "0723c85f7ef72300651c65d6aff723a46887f3d8dcc74c4f2ea1440ec7de7796"
   }

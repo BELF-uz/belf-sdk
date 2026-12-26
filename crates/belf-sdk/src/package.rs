@@ -10,6 +10,7 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
+use crate::languages;
 use crate::path_safety::{create_directory_all_without_symlinks, portable_relative};
 use crate::{
     ManifestLoadError, ModuleManifest, ValidationLevel, ValidationReport, render_human_report,
@@ -176,14 +177,12 @@ fn collect_entries(
             return Err(PackageError::Symlink { path: display });
         }
         if file_type.is_dir() {
-            let directory_name = entry.file_name();
-            let directory_name = directory_name.to_string_lossy();
-            let nested_dotnet_output = directory_name == "bin" && current != root;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let nested_dotnet_output = name == "bin" && current != root;
             if nested_dotnet_output
-                || matches!(
-                    directory_name.as_ref(),
-                    ".git" | ".superpowers" | "artifacts" | "target" | "node_modules" | "obj"
-                )
+                || matches!(name.as_ref(), ".git" | ".superpowers" | "artifacts")
+                || languages::is_build_cache_directory(&name)
             {
                 continue;
             }

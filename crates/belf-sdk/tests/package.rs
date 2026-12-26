@@ -125,7 +125,12 @@ fn doctor_reports_required_and_optional_language_toolchains() {
         .map(|tool| tool.name.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(names, ["cargo", "rustc", "node", "npm", "dotnet", "go"]);
+    assert_eq!(
+        names,
+        [
+            "cargo", "rustc", "node", "npm", "dotnet", "go", "python3", "java", "mvn"
+        ]
+    );
     assert!(
         report
             .tools
