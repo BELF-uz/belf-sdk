@@ -101,7 +101,7 @@ pub fn build_registry(modules_dir: &Path, output: &Path) -> Result<Registry, Reg
 
     let modules = manifests.values().map(registry_module).collect::<Vec<_>>();
     let registry = Registry {
-        schema_version: 1,
+        schema_version: 2,
         generator_version: env!("CARGO_PKG_VERSION").to_owned(),
         modules,
     };

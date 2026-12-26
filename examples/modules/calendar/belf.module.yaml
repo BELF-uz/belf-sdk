@@ -9,17 +9,15 @@ compatibility:
   protocol: 1
 executionProfiles:
   - id: api
-    kind: saas-service
+    kind: worker
     language: typescript
     entrypoint: runtime/index.js
     transport: https
-    image: registry.example.com/modules/calendar@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   - id: ui
     kind: web-extension
     language: typescript
     entrypoint: frontend/index.jsx
     transport: https
-    origin: https://calendar.modules.example.com
 dependsOn: []
 permissions:
 - id: calendar.list-events

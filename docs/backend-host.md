@@ -1,8 +1,10 @@
 # Backend host integration
 
 The backend host consumes a generated registry and a small set of extension
-interfaces. It does not compile a list of known module IDs into core logic. This
-model works with the current C# backend and leaves open a later Rust host.
+interfaces. It does not compile a list of known module IDs into core logic. The
+current SaaS backend (`belf-saas`) is an Express application in TypeScript that
+runs inside a Cloudflare Worker; self-hosted installations run the same backend
+on Node.js. BELF Client runs modules on the employee's computer.
 
 ## Extension interfaces
 
@@ -72,24 +74,46 @@ Do not allow an adapter to accept a caller-supplied organization after the host
 has resolved a different one. The organization in runtime messages comes from
 authorized host context.
 
-## C# host adoption
+## Where each profile runs
 
-The current core can remain C#. A practical integration is:
+A registry entry lists the module's execution profiles. Each host starts only
+the kinds it supports and ignores the rest.
 
-- deserialize the registry into C# descriptor records;
-- implement `core/extensions` interfaces in the existing dependency-injection
-  container;
-- use generated `Contracts.cs` for command and event types;
-- mount existing ASP.NET routes through one generic module dispatcher;
-- supervise native C# modules as child processes when isolation is required;
-- translate Module Protocol v1 envelopes at the process boundary.
+| Profile kind | SaaS | Self-hosted | Employee computer | Host needs |
+| --- | --- | --- | --- | --- |
+| `worker` | Cloudflare Workers for Platforms script | `workerd` next to the Node.js backend | — | Upload the packaged `.js`, `.mjs` or `.wasm` bundle unchanged; bind only the capabilities the module was approved for. |
+| `saas-service` | Cloudflare Containers, started from a Worker | Docker or another OCI runtime | — | BELF CI builds the image from the package's `dockerfile` and records its digest; the author never supplies an image. |
+| `web-extension` | Sandboxed iframe | Sandboxed iframe | — | Assign an isolated origin on a registrable domain separate from the application, for example `https://<module>.<sandbox-domain>`. |
+| `native-sidecar` | — | — | BELF Client child process or system service | Pick the executable from `platforms` by runtime identifier, or the shared `entrypoint`; see [native supervision](#native-runtime-supervision). |
+
+Prefer `worker` for server code. A worker isolate starts in milliseconds,
+costs nothing while idle and needs no redeploy of the host. Use
+`saas-service` only when a worker cannot serve the module, for example
+because it needs a long-running process, a native library or more memory than
+an isolate allows. Every always-on container instance is a separate running
+cost.
+
+## SaaS host adoption
+
+`belf-saas` already bundles its built-in TypeScript modules into the Worker. A
+practical path for registry modules is:
+
+- read the registry at build time and keep the current in-process modules
+  unchanged;
+- dispatch `worker` profiles to a Workers for Platforms namespace through one
+  generic module route;
+- use generated `contracts.ts` for command and event types at the boundary;
+- keep authentication, Supabase/Postgres access, billing and organization
+  resolution in the host and pass only authorized context to modules;
+- mount `web-extension` UI in a sandboxed iframe on the isolated origin and
+  validate every bridge message.
 
 This avoids rewriting authentication, Supabase/Postgres integration, billing,
 or operations before the module boundary has proved itself.
 
 Employee monitoring is a good first extraction target because privileged system
-access belongs outside the general SaaS process. Existing C# monitoring logic
-can move into a native module behind generated contracts. The host grants only
+access belongs outside the general SaaS process. Existing C# monitoring logic in
+BELF Client can move into a native module behind generated contracts. The host grants only
 the capabilities it needs and can restart or disable it independently.
 
 The end-user installed client is a separate availability boundary from the
@@ -103,9 +127,9 @@ offline.
 A future Rust core can consume the same registry and generated Rust contracts.
 It can improve process supervision, resource limits, concurrency control, and
 binary footprint. It should be evaluated after module extraction, with measured
-requirements and parity tests against the C# host.
+requirements and parity tests against the existing hosts.
 
-Avoid an in-process C#–Rust FFI boundary for every domain call. Module Protocol
+Avoid an in-process FFI boundary for every domain call. Module Protocol
 over a supervised process boundary is easier to version, crash-isolate, audit,
 and replace. Use in-process Rust only for reviewed components where latency
 measurements justify the tighter coupling.

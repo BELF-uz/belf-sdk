@@ -281,8 +281,10 @@ fn manifest_rejects_escaping_paths_storage_and_non_sql_identifiers() {
 
 const PROFILES: &str = r#"executionProfiles:
   - {id: windows, kind: native-sidecar, language: csharp, entrypoint: bin/service, lifecycle: system-service, transport: named-pipe}
-  - {id: api, kind: saas-service, language: typescript, entrypoint: dist/api.js, image: 'registry.example.com/team/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', transport: https}
-  - {id: ui, kind: web-extension, language: javascript, entrypoint: dist/ui.js, origin: 'https://calendar.modules.example.com', transport: https}
+  - {id: desktop, kind: native-sidecar, language: rust, platforms: {linux-x64: bin/linux-x64/agent, win-x64: bin/win-x64/agent.exe}, lifecycle: child-process, transport: stdio}
+  - {id: api, kind: worker, language: typescript, entrypoint: dist/api.js, transport: https}
+  - {id: jobs, kind: saas-service, language: typescript, entrypoint: dist/jobs.js, dockerfile: service/Dockerfile, transport: https}
+  - {id: ui, kind: web-extension, language: javascript, entrypoint: dist/ui.js, transport: https}
 "#;
 
 fn portable_manifest() -> String {
@@ -299,6 +301,14 @@ fn accepts_all_portable_profiles_and_service_transports() {
         let manifest = ModuleManifest::load(fixture.path()).unwrap();
         assert!(manifest.validate().is_valid());
     }
+    let fixture =
+        ManifestFixture::new(&portable_manifest().replace("dist/api.js", "dist/api.wasm"));
+    assert!(
+        ModuleManifest::load(fixture.path())
+            .unwrap()
+            .validate()
+            .is_valid()
+    );
 }
 
 #[test]
@@ -307,11 +317,29 @@ fn rejects_mixed_duplicate_or_unsafe_profiles() {
         format!("{}{PROFILES}", full_manifest()),
         portable_manifest().replace("id: ui,", "id: api,"),
         portable_manifest().replace("named-pipe", "stdio"),
-        portable_manifest().replace("sha256:", "sha512:"),
-        portable_manifest().replace("calendar.modules.example.com", "cloud.belf.uz"),
-        portable_manifest().replace("https://calendar", "http://calendar"),
         portable_manifest().replace("dist/ui.js", "../ui.js"),
         portable_manifest().replace("id: ui,", "id: ui, price: 10,"),
+        // Deployment resources are assigned by BELF, never by the author.
+        portable_manifest().replace(
+            "entrypoint: dist/api.js,",
+            "entrypoint: dist/api.js, image: 'registry.example.com/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',",
+        ),
+        portable_manifest().replace(
+            "entrypoint: dist/ui.js,",
+            "entrypoint: dist/ui.js, origin: 'https://calendar.modules.example.com',",
+        ),
+        // A worker runs a script or WebAssembly bundle, not a binary.
+        portable_manifest().replace("dist/api.js", "bin/api"),
+        portable_manifest().replace(" dockerfile: service/Dockerfile,", ""),
+        portable_manifest().replace("dockerfile: service/Dockerfile", "dockerfile: ../Dockerfile"),
+        portable_manifest().replace("win-x64:", "win-x86:"),
+        portable_manifest().replace("platforms: {", "entrypoint: bin/agent, platforms: {"),
+        portable_manifest().replace("platforms: {linux-x64: bin/linux-x64/agent, win-x64: bin/win-x64/agent.exe}", "platforms: {}"),
+        portable_manifest().replace(
+            "kind: worker, language: typescript,",
+            "kind: worker, language: typescript, platforms: {win-x64: bin/api.exe},",
+        ),
+        portable_manifest().replace("dist/ui.js, transport: https", "dist/ui.js, transport: stdio"),
     ] {
         let fixture = ManifestFixture::new(&yaml);
         assert!(
@@ -324,17 +352,23 @@ fn rejects_mixed_duplicate_or_unsafe_profiles() {
 #[test]
 fn normalizes_every_legacy_kind_without_inventing_deployment_approval() {
     use belf_sdk::{ExecutionProfileKind, ExecutionTransport, ServiceLifecycle};
-    for kind in ["native", "node", "remote", "wasm"] {
+    for (kind, expected) in [
+        ("native", ExecutionProfileKind::NativeSidecar),
+        ("node", ExecutionProfileKind::Worker),
+        ("remote", ExecutionProfileKind::SaasService),
+        ("wasm", ExecutionProfileKind::Worker),
+    ] {
         let fixture =
             ManifestFixture::new(&full_manifest().replace("kind: node", &format!("kind: {kind}")));
         let manifest = ModuleManifest::load(fixture.path()).unwrap();
         let profiles = manifest.normalized_execution_profiles().unwrap();
         assert_eq!(profiles.len(), 1);
         let profile = &profiles[0];
-        assert_eq!(profile.entrypoint, "dist/index.js");
-        assert_eq!(profile.image, None);
+        assert_eq!(profile.kind, expected, "{kind}");
+        assert_eq!(profile.entrypoint.as_deref(), Some("dist/index.js"));
+        assert_eq!(profile.dockerfile, None);
+        assert!(profile.platforms.is_empty());
         if kind == "native" {
-            assert_eq!(profile.kind, ExecutionProfileKind::NativeSidecar);
             assert_eq!(profile.transport, ExecutionTransport::Stdio);
             assert_eq!(profile.lifecycle, Some(ServiceLifecycle::ChildProcess));
         } else {

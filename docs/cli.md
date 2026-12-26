@@ -217,8 +217,9 @@ belf module package . --output artifacts
 
 Relative output directories must remain below the module root; the default is
 `dist`. Absolute output directories are accepted. The archive has sorted
-entries, a fixed ZIP timestamp, stored compression, fixed file permissions, and
-`SHA256SUMS`. Symlinks, unsafe paths, and reserved checksum paths are rejected.
+entries, a fixed ZIP timestamp, stored compression, fixed file permissions, a
+generated `module.json` identity marker and `SHA256SUMS`. Symlinks, unsafe
+paths, and reserved marker or checksum paths are rejected.
 See [Packaging and publishing](packaging-and-publishing.md).
 
 ## `belf registry build`
@@ -233,7 +234,10 @@ belf registry build --modules-dir ./modules --output ./generated/modules.json
 
 The command rejects duplicate IDs, symlinked module directories, missing or
 incompatible dependencies, and dependency cycles. Hosts load this file rather
-than maintaining handwritten module lists.
+than maintaining handwritten module lists. The registry has `schemaVersion: 2`
+and lists each module's `executionProfiles`, sorted by ID; a legacy `runtime`
+appears as one `legacy` profile. `belf-module-host` also reads version 1
+registries, which carry `runtime`.
 
 ## `belf doctor`
 

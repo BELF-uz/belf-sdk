@@ -17,22 +17,27 @@ creates `artifacts/calendar-1.2.0.belf.zip`.
 Reproducibility rules are:
 
 - strict `belf module check` succeeds first;
-- the declared runtime entrypoint exists as a regular file (an
+- every file a profile names exists as a regular file: each `entrypoint`,
+  every `platforms` executable and a `saas-service` `dockerfile` (a shared,
   extension-neutral native entrypoint resolves to the same path with `.exe`
-  on Windows);
+  on Windows; `platforms` paths are used exactly);
 - files are addressed by safe UTF-8 paths relative to the module root;
 - portable paths reject backslashes, drive prefixes, control characters,
   traversal components, platform-reserved names, and case-folded collisions;
 - entries are sorted lexically;
 - compression is `Stored` to avoid compressor-version variation;
 - every ZIP timestamp is `1980-01-01 00:00:00`;
-- file permissions are fixed to `0644`, except the declared native/runtime
-  entrypoint, which is `0755` so extracted Unix modules remain executable;
+- file permissions are fixed to `0644`, except native executables and a
+  legacy runtime entrypoint, which are `0755` so extracted Unix modules remain
+  executable;
 - `.git`, `.superpowers`, `artifacts`, `target`, `node_modules`,
   build-intermediate `obj`, and nested .NET `bin` directories are excluded; a
   root `bin/` remains eligible for a declared native runtime;
 - prior `*.belf.zip` files and temporary package files are excluded;
 - symlinks and non-regular entries are rejected;
+- `module.json` is generated with the module `id` and `version`; BELF Client
+  and the native host read it from the installed version directory before
+  activation;
 - `SHA256SUMS` is generated from all other included files.
 
 The checksum file uses the standard form:
@@ -58,8 +63,8 @@ The archive includes regular module files after exclusions, including:
 - declared test sources and runtime project files;
 - the generated checksum manifest.
 
-An archive path named `SHA256SUMS` is reserved so module content cannot replace
-the generated inventory.
+Archive paths named `module.json` and `SHA256SUMS` are reserved so module
+content cannot replace the generated identity marker or inventory.
 
 ## Output path safety
 

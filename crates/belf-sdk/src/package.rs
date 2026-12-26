@@ -43,15 +43,23 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     let profiles = manifest
         .normalized_execution_profiles()
         .map_err(invalid_module)?;
-    let mut entrypoints = BTreeSet::new();
+    let mut required = BTreeSet::new();
     let mut executables = BTreeSet::new();
-    for profile in profiles {
+    for profile in &profiles {
         let native = profile.kind == crate::ExecutionProfileKind::NativeSidecar;
-        let path = platform_runtime_entrypoint(&profile.entrypoint, cfg!(windows) && native);
-        if native || manifest.runtime.is_some() {
-            executables.insert(path.clone());
+        if let Some(entrypoint) = &profile.entrypoint {
+            let path = platform_runtime_entrypoint(entrypoint, cfg!(windows) && native);
+            if native || manifest.runtime.is_some() {
+                executables.insert(path.clone());
+            }
+            required.insert(path);
         }
-        entrypoints.insert(path);
+        // Per-platform executables are named exactly, `.exe` included.
+        for path in profile.platforms.values() {
+            executables.insert(path.clone());
+            required.insert(path.clone());
+        }
+        required.extend(profile.dockerfile.iter().cloned());
     }
     let output = resolve_output(&root, output)?;
     ensure_output_directory(&output)?;
@@ -61,19 +69,25 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     let mut entries = BTreeMap::new();
     collect_entries(&root, &root, &archive_path, &mut entries)?;
     reject_normalized_collisions(&entries)?;
-    for path in entrypoints {
+    for path in required {
         if !entries.contains_key(&path) {
             return Err(PackageError::MissingRuntimeArtifact { path });
         }
     }
-    if entries
-        .keys()
-        .any(|path| path.eq_ignore_ascii_case("SHA256SUMS"))
-    {
-        return Err(PackageError::ReservedPath {
-            path: "SHA256SUMS".to_owned(),
-        });
+    for reserved in [IDENTITY_MARKER, "SHA256SUMS"] {
+        if entries
+            .keys()
+            .any(|path| path.eq_ignore_ascii_case(reserved))
+        {
+            return Err(PackageError::ReservedPath {
+                path: reserved.to_owned(),
+            });
+        }
     }
+    entries.insert(
+        IDENTITY_MARKER.to_owned(),
+        identity_marker(manifest.id.as_str(), &manifest.version),
+    );
     let checksums = entries
         .iter()
         .map(|(path, contents)| format!("{}  {path}\n", sha256_hex(contents)))
@@ -301,6 +315,18 @@ fn replace_archive(path: &Path, contents: &[u8]) -> Result<(), PackageError> {
             .map_err(|source| io_error("remove archive backup", &backup, source))?;
     }
     Ok(())
+}
+
+/// The installed-version marker that BELF Client and the native host read
+/// before they activate a module version.
+const IDENTITY_MARKER: &str = "module.json";
+
+fn identity_marker(id: &str, version: &str) -> Vec<u8> {
+    let mut marker =
+        serde_json::to_vec_pretty(&serde_json::json!({ "id": id, "version": version }))
+            .expect("a JSON object of two strings serializes");
+    marker.push(b'\n');
+    marker
 }
 
 fn platform_runtime_entrypoint(entrypoint: &str, windows: bool) -> String {

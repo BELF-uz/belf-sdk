@@ -172,23 +172,24 @@ impl ModuleManifest {
                     );
                     return Err(report);
                 }
+                let kind = match runtime.kind.as_str() {
+                    "native" => ExecutionProfileKind::NativeSidecar,
+                    "remote" => ExecutionProfileKind::SaasService,
+                    _ => ExecutionProfileKind::Worker,
+                };
                 vec![ExecutionProfile {
                     id: "legacy".into(),
-                    kind: if native {
-                        ExecutionProfileKind::NativeSidecar
-                    } else {
-                        ExecutionProfileKind::SaasService
-                    },
+                    kind,
                     language: runtime.language.clone(),
-                    entrypoint: runtime.entrypoint.clone(),
+                    entrypoint: Some(runtime.entrypoint.clone()),
+                    platforms: Default::default(),
                     transport: if native {
                         ExecutionTransport::Stdio
                     } else {
                         ExecutionTransport::Https
                     },
                     lifecycle: native.then_some(ServiceLifecycle::ChildProcess),
-                    image: None,
-                    origin: None,
+                    dockerfile: None,
                     legacy_runtime_kind: (!native).then(|| runtime.kind.clone()),
                 }]
             }
@@ -210,8 +211,8 @@ impl ModuleManifest {
                 Some("duplicate profile ID")
             } else if self.execution_profiles.is_some() && profile.legacy_runtime_kind.is_some() {
                 Some("legacyRuntimeKind is reserved for registry projection")
-            } else if !is_safe_relative_path(&profile.entrypoint) {
-                Some("unsafe entrypoint")
+            } else if !profile.files().all(is_safe_relative_path) {
+                Some("unsafe profile path")
             } else {
                 match profile.validate(self.id.as_str()) {
                     Err(message) => Some(message),

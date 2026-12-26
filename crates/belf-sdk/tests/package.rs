@@ -177,6 +177,7 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
     assert_eq!(names, sorted);
     for required in [
         "SHA256SUMS",
+        "module.json",
         "belf.module.yaml",
         "contracts/module.contract.json",
         "contracts/generated/generation.json",
@@ -396,10 +397,9 @@ fn packaging_requires_every_profile_entrypoint() {
     let mut manifest = ModuleManifest::load(&path).unwrap();
     let mut profiles = manifest.normalized_execution_profiles().unwrap();
     profiles[0].legacy_runtime_kind = None;
-    profiles[0].image = Some(format!("example.org/calendar@sha256:{}", "a".repeat(64)));
     let mut second = profiles[0].clone();
     second.id = "alternative".into();
-    second.entrypoint = "alternative.js".into();
+    second.entrypoint = Some("alternative.js".into());
     profiles.push(second);
     manifest.runtime = None;
     manifest.execution_profiles = Some(profiles);
@@ -411,4 +411,102 @@ fn packaging_requires_every_profile_entrypoint() {
     );
     fs::write(root.join("alternative.js"), "// alternative").unwrap();
     package_module(&root, &output).unwrap();
+}
+
+fn archive_modes(archive_path: &Path) -> std::collections::BTreeMap<String, u32> {
+    let mut archive = ZipArchive::new(fs::File::open(archive_path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|index| {
+            let entry = archive.by_index(index).unwrap();
+            (
+                entry.name().unwrap().into_owned(),
+                entry.unix_mode().unwrap() & 0o777,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn packaging_requires_every_platform_executable_and_dockerfile() {
+    use belf_sdk::{ExecutionProfile, ExecutionProfileKind, ExecutionTransport, ServiceLifecycle};
+
+    let temp = TestDirectory::new("platform-artifacts");
+    let root = temp.strict_module();
+    let path = root.join("belf.module.yaml");
+    let mut manifest = ModuleManifest::load(&path).unwrap();
+    let mut worker = manifest.normalized_execution_profiles().unwrap().remove(0);
+    worker.id = "api".into();
+    worker.legacy_runtime_kind = None;
+    let desktop = ExecutionProfile {
+        id: "desktop".into(),
+        kind: ExecutionProfileKind::NativeSidecar,
+        language: "rust".into(),
+        entrypoint: None,
+        platforms: [
+            ("linux-x64", "bin/linux-x64/calendar"),
+            ("win-x64", "bin/win-x64/calendar.exe"),
+        ]
+        .into_iter()
+        .map(|(platform, path)| (platform.into(), path.into()))
+        .collect(),
+        transport: ExecutionTransport::Stdio,
+        lifecycle: Some(ServiceLifecycle::ChildProcess),
+        dockerfile: None,
+        legacy_runtime_kind: None,
+    };
+    let service = ExecutionProfile {
+        id: "jobs".into(),
+        kind: ExecutionProfileKind::SaasService,
+        dockerfile: Some("service/Dockerfile".into()),
+        ..worker.clone()
+    };
+    manifest.runtime = None;
+    manifest.execution_profiles = Some(vec![worker, desktop, service]);
+    fs::write(&path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+    generate_bindings(&root).unwrap();
+    let output = temp.0.join("out");
+
+    for missing in [
+        "bin/linux-x64/calendar",
+        "bin/win-x64/calendar.exe",
+        "service/Dockerfile",
+    ] {
+        assert!(
+            matches!(package_module(&root, &output), Err(PackageError::MissingRuntimeArtifact { path }) if path == missing),
+            "{missing}"
+        );
+        let file = root.join(missing);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "artifact").unwrap();
+    }
+    let result = package_module(&root, &output).unwrap();
+    let modes = archive_modes(&result.archive_path);
+    assert_eq!(modes["bin/linux-x64/calendar"], 0o755);
+    assert_eq!(modes["bin/win-x64/calendar.exe"], 0o755);
+    assert_eq!(modes["service/Dockerfile"], 0o644);
+}
+
+#[test]
+fn packages_carry_the_installed_identity_marker() {
+    let temp = TestDirectory::new("identity-marker");
+    let root = temp.strict_module();
+    let result = package_module(&root, &temp.0.join("out")).unwrap();
+    let mut archive = ZipArchive::new(fs::File::open(&result.archive_path).unwrap()).unwrap();
+    let mut marker = String::new();
+    archive
+        .by_name("module.json")
+        .unwrap()
+        .read_to_string(&mut marker)
+        .unwrap();
+    let marker: serde_json::Value = serde_json::from_str(&marker).unwrap();
+    assert_eq!(
+        marker,
+        serde_json::json!({ "id": "calendar", "version": "0.1.0" })
+    );
+
+    fs::write(root.join("Module.json"), "{}").unwrap();
+    assert!(matches!(
+        package_module(&root, &temp.0.join("again")),
+        Err(PackageError::ReservedPath { path }) if path == "module.json"
+    ));
 }
