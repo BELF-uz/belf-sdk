@@ -50,6 +50,9 @@ fn tool_available(program: &str) -> bool {
 fn install(module_root: &Path, modules_root: &Path) -> RuntimeModule {
     let manifest = ModuleManifest::load(&module_root.join("belf.module.yaml")).unwrap();
     let id = manifest.id.as_str().to_owned();
+    // Templates declare one execution profile; the host runs its entrypoint
+    // over stdio whatever the profile kind.
+    let profile = manifest.normalized_execution_profiles().unwrap().remove(0);
     let version_root = modules_root
         .join(&id)
         .join("versions")
@@ -76,9 +79,13 @@ fn install(module_root: &Path, modules_root: &Path) -> RuntimeModule {
             protocol: 1,
         },
         runtime: RuntimeDescriptor {
-            kind: manifest.runtime.kind.clone(),
-            language: manifest.runtime.language.clone(),
-            entrypoint: PathBuf::from(&manifest.runtime.entrypoint),
+            kind: "native".to_owned(),
+            language: profile.language.clone(),
+            entrypoint: PathBuf::from(
+                profile
+                    .entrypoint_for(belf_module_protocol::current_platform())
+                    .expect("the template profile has an entrypoint for this platform"),
+            ),
         },
         client_requirements: None,
     }

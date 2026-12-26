@@ -18,9 +18,11 @@ layer.
 | `version` | yes | Module semantic version. |
 | `compatibility.core` | yes | Semantic version requirement for BELF Core. |
 | `compatibility.protocol` | yes | Module Protocol version; must be `1`. |
-| `runtime.kind` | yes | `node`, `native`, `wasm`, or `remote`. |
-| `runtime.language` | yes | Runtime language label such as `typescript` or `csharp`. |
-| `runtime.entrypoint` | yes | Safe module-relative runtime entrypoint. |
+| `executionProfiles` | one of | Nonempty list of profiles, see below. |
+| `runtime` | one of | Legacy single runtime, normalized into one `legacy` profile. |
+| `runtime.kind` | with `runtime` | `node` or `wasm` (become `worker`), `native` (becomes `native-sidecar`), or `remote` (becomes `saas-service`). |
+| `runtime.language` | with `runtime` | Runtime language label such as `typescript` or `csharp`. |
+| `runtime.entrypoint` | with `runtime` | Safe module-relative runtime entrypoint. |
 | `clientRequirements` | no | Installed-client requirement, version range, and namespaced capabilities. |
 | `dependsOn` | yes | Explicit module dependencies and version requirements. |
 | `permissions` | yes | Permission IDs owned by this module. |
@@ -33,6 +35,50 @@ layer.
 | `hooks` | yes | Enable, disable, export, and deletion hook entrypoints. |
 | `frontend` | no | Frontend entrypoint, routes, menus, and locales. |
 | `tests.commands` | yes | Test commands executed directly by `belf module test`. |
+
+## Execution profiles
+
+Declare either `executionProfiles` or the legacy `runtime`, never both. Every
+profile has a unique kebab-case `id`, a `kind`, a nonempty `language` and a
+`transport`. All paths are module-relative and must exist in the package.
+
+| Kind | Transport and lifecycle | Files |
+| --- | --- | --- |
+| `worker` | `https` | `entrypoint` ending in `.js`, `.mjs` or `.wasm` |
+| `saas-service` | `https` | `entrypoint` and the `dockerfile` BELF CI builds the image from |
+| `web-extension` | `https` | `entrypoint` of the UI; the host assigns the origin |
+| `native-sidecar` | `stdio` with `child-process`, or `named-pipe`/`unix-socket` with `system-service` | `entrypoint`, or `platforms` mapping runtime identifiers to executables |
+
+`platforms` keys are `linux-arm64`, `linux-x64`, `osx-arm64`, `osx-x64`,
+`win-arm64` and `win-x64`. Use them for languages that compile per platform
+(Rust, Go, C# Native AOT) and name each file exactly, `.exe` included. Use a
+single `entrypoint` for a file that runs everywhere, such as a JAR, a Python
+script or a framework-dependent .NET assembly. A module has at most one
+`stdio` child-process profile. Manifests never name a container image or an
+origin: both are deployment decisions of the host.
+
+```yaml
+executionProfiles:
+  - id: api
+    kind: worker
+    language: typescript
+    entrypoint: runtime/index.js
+    transport: https
+  - id: desktop
+    kind: native-sidecar
+    language: rust
+    platforms:
+      win-x64: bin/win-x64/calendar.exe
+      osx-arm64: bin/osx-arm64/calendar
+      linux-x64: bin/linux-x64/calendar
+    transport: stdio
+    lifecycle: child-process
+  - id: ui
+    kind: web-extension
+    language: typescript
+    entrypoint: frontend/index.jsx
+    transport: https
+```
 
 ## Full example
 

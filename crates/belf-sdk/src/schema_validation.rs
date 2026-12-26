@@ -14,6 +14,10 @@ fn validate_node(
     path: &str,
     violations: &mut Vec<String>,
 ) {
+    if schema == &Value::Bool(false) {
+        violations.push(format!("{path}: field is forbidden for this variant"));
+        return;
+    }
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
         let Some(pointer) = reference.strip_prefix('#') else {
             violations.push(format!(
@@ -27,6 +31,26 @@ fn validate_node(
         };
         validate_node(root, target, instance, path, violations);
         return;
+    }
+
+    if let Some(alternatives) = schema.get("oneOf").and_then(Value::as_array) {
+        let matches = alternatives
+            .iter()
+            .filter(|alternative| {
+                let mut errors = Vec::new();
+                validate_node(root, alternative, instance, path, &mut errors);
+                errors.is_empty()
+            })
+            .count();
+        if matches != 1 {
+            violations.push(format!("{path}: expected exactly one schema alternative"));
+        }
+    }
+
+    if let Some(all) = schema.get("allOf").and_then(Value::as_array) {
+        for alternative in all {
+            validate_node(root, alternative, instance, path, violations);
+        }
     }
 
     if let Some(expected) = schema.get("const")
@@ -68,6 +92,13 @@ fn validate_node(
     }
 
     if let Some(object) = instance.as_object() {
+        if let Some(minimum) = schema.get("minProperties").and_then(Value::as_u64)
+            && object.len() < minimum as usize
+        {
+            violations.push(format!(
+                "{path}: object has fewer than {minimum} properties"
+            ));
+        }
         if let Some(required) = schema.get("required").and_then(Value::as_array) {
             for name in required.iter().filter_map(Value::as_str) {
                 if !object.contains_key(name) {

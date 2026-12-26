@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Write};
 use std::path::{Component, Path, PathBuf};
@@ -10,7 +10,8 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
-use crate::path_safety::{create_directory_all_without_symlinks, ensure_within, portable_relative};
+use crate::languages;
+use crate::path_safety::{create_directory_all_without_symlinks, portable_relative};
 use crate::{
     ManifestLoadError, ModuleManifest, ValidationLevel, ValidationReport, render_human_report,
     validate_module,
@@ -39,21 +40,26 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         return Err(invalid_module(validation));
     }
     let manifest = ModuleManifest::load(&root.join("belf.module.yaml"))?;
-    let runtime_entrypoint = platform_runtime_entrypoint(
-        &manifest.runtime.entrypoint,
-        cfg!(windows) && manifest.runtime.kind == "native",
-    );
-    let runtime_relative = Path::new(&runtime_entrypoint);
-    ensure_within(&root, runtime_relative).map_err(|_| PackageError::UnsafePath {
-        path: runtime_entrypoint.clone(),
-    })?;
-    match fs::symlink_metadata(root.join(runtime_relative)) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        _ => {
-            return Err(PackageError::MissingRuntimeArtifact {
-                path: runtime_entrypoint,
-            });
+    let profiles = manifest
+        .normalized_execution_profiles()
+        .map_err(invalid_module)?;
+    let mut required = BTreeSet::new();
+    let mut executables = BTreeSet::new();
+    for profile in &profiles {
+        let native = profile.kind == crate::ExecutionProfileKind::NativeSidecar;
+        if let Some(entrypoint) = &profile.entrypoint {
+            let path = platform_runtime_entrypoint(entrypoint, cfg!(windows) && native);
+            if native || manifest.runtime.is_some() {
+                executables.insert(path.clone());
+            }
+            required.insert(path);
         }
+        // Per-platform executables are named exactly, `.exe` included.
+        for path in profile.platforms.values() {
+            executables.insert(path.clone());
+            required.insert(path.clone());
+        }
+        required.extend(profile.dockerfile.iter().cloned());
     }
     let output = resolve_output(&root, output)?;
     ensure_output_directory(&output)?;
@@ -61,35 +67,34 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     let archive_path = output.join(archive_name);
 
     let mut entries = BTreeMap::new();
-    collect_entries(
-        &root,
-        &root,
-        &archive_path,
-        &runtime_entrypoint,
-        false,
-        &mut entries,
-    )?;
-    if !entries.contains_key(&runtime_entrypoint) {
-        return Err(PackageError::MissingRuntimeArtifact {
-            path: runtime_entrypoint,
-        });
-    }
+    collect_entries(&root, &root, &archive_path, &required, false, &mut entries)?;
     reject_normalized_collisions(&entries)?;
-    if entries
-        .keys()
-        .any(|path| path.eq_ignore_ascii_case("SHA256SUMS"))
-    {
-        return Err(PackageError::ReservedPath {
-            path: "SHA256SUMS".to_owned(),
-        });
+    for path in required {
+        if !entries.contains_key(&path) {
+            return Err(PackageError::MissingRuntimeArtifact { path });
+        }
     }
+    for reserved in [IDENTITY_MARKER, "SHA256SUMS"] {
+        if entries
+            .keys()
+            .any(|path| path.eq_ignore_ascii_case(reserved))
+        {
+            return Err(PackageError::ReservedPath {
+                path: reserved.to_owned(),
+            });
+        }
+    }
+    entries.insert(
+        IDENTITY_MARKER.to_owned(),
+        identity_marker(manifest.id.as_str(), &manifest.version),
+    );
     let checksums = entries
         .iter()
         .map(|(path, contents)| format!("{}  {path}\n", sha256_hex(contents)))
         .collect::<String>();
     entries.insert("SHA256SUMS".to_owned(), checksums.into_bytes());
 
-    let archive = create_archive(&entries, &runtime_entrypoint)?;
+    let archive = create_archive(&entries, &executables)?;
     replace_archive(&archive_path, &archive)?;
     let files = entries
         .iter()
@@ -162,19 +167,19 @@ fn invalid_module(diagnostics: ValidationReport) -> PackageError {
 
 /// Collects package files beneath `current`.
 ///
-/// Build and tool directories are skipped: version control, dependency and
-/// compiler caches, nested .NET `bin/` output, and the root `artifacts/`
-/// folder. A skipped directory that contains the runtime entrypoint is still
-/// entered, but only along the path to the entrypoint, and the entrypoint's
-/// own directory is collected in full. A layout such as `dist/bin/server`
-/// therefore keeps its executable and the files beside it, without pulling in
-/// the rest of a build cache.
+/// Build and tool directories are skipped: version control, language build
+/// caches, nested .NET `bin/` output, and the root `artifacts/` folder. A
+/// skipped directory that contains a required profile file (an entrypoint, a
+/// platform executable, or a Dockerfile) is still entered, but only along the
+/// path to that file, and the file's own directory is collected in full. A
+/// layout such as `dist/bin/server` therefore keeps its executable and the
+/// files beside it, without pulling in the rest of a build cache.
 fn collect_entries(
     root: &Path,
     current: &Path,
     archive_path: &Path,
-    runtime_entrypoint: &str,
-    toward_entrypoint_only: bool,
+    required: &BTreeSet<String>,
+    toward_required_only: bool,
     entries: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), PackageError> {
     let mut directory_entries = fs::read_dir(current)
@@ -197,35 +202,29 @@ fn collect_entries(
             return Err(PackageError::Symlink { path: display });
         }
         if file_type.is_dir() {
-            let directory_name = entry.file_name();
-            let directory_name = directory_name.to_string_lossy();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
             let at_root = current == root;
-            let holds_entrypoint = runtime_entrypoint
-                .strip_prefix(display.as_str())
-                .is_some_and(|rest| rest.starts_with('/'));
-            let excluded = (directory_name == "bin" && !at_root)
-                || (directory_name == "artifacts" && at_root)
-                || matches!(
-                    directory_name.as_ref(),
-                    ".git" | ".superpowers" | "target" | "node_modules" | "obj"
-                );
-            if !holds_entrypoint && (excluded || toward_entrypoint_only) {
+            let holds_required = required.iter().any(|path| {
+                path.strip_prefix(display.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            });
+            let excluded = (name == "bin" && !at_root)
+                || (name == "artifacts" && at_root)
+                || matches!(name.as_ref(), ".git" | ".superpowers")
+                || languages::is_build_cache_directory(&name);
+            if !holds_required && (excluded || toward_required_only) {
                 continue;
             }
-            let entrypoint_directory = Path::new(runtime_entrypoint)
-                .parent()
-                .is_some_and(|parent| parent == Path::new(&display));
-            let toward_only = (toward_entrypoint_only || excluded) && !entrypoint_directory;
-            collect_entries(
-                root,
-                &path,
-                archive_path,
-                runtime_entrypoint,
-                toward_only,
-                entries,
-            )?;
+            let required_directory = required.iter().any(|path| {
+                Path::new(path)
+                    .parent()
+                    .is_some_and(|parent| parent == Path::new(&display))
+            });
+            let toward_only = (toward_required_only || excluded) && !required_directory;
+            collect_entries(root, &path, archive_path, required, toward_only, entries)?;
         } else if file_type.is_file() {
-            if toward_entrypoint_only {
+            if toward_required_only {
                 continue;
             }
             if path == archive_path
@@ -248,7 +247,7 @@ fn collect_entries(
 
 fn create_archive(
     entries: &BTreeMap<String, Vec<u8>>,
-    runtime_entrypoint: &str,
+    executables: &BTreeSet<String>,
 ) -> Result<Vec<u8>, PackageError> {
     let cursor = Cursor::new(Vec::new());
     let mut writer = ZipWriter::new(cursor);
@@ -258,7 +257,7 @@ fn create_archive(
         .compression_method(CompressionMethod::Stored)
         .last_modified_time(timestamp);
     for (path, contents) in entries {
-        let permissions = if path == runtime_entrypoint {
+        let permissions = if executables.contains(path) {
             0o755
         } else {
             0o644
@@ -341,6 +340,18 @@ fn replace_archive(path: &Path, contents: &[u8]) -> Result<(), PackageError> {
             .map_err(|source| io_error("remove archive backup", &backup, source))?;
     }
     Ok(())
+}
+
+/// The installed-version marker that BELF Client and the native host read
+/// before they activate a module version.
+const IDENTITY_MARKER: &str = "module.json";
+
+fn identity_marker(id: &str, version: &str) -> Vec<u8> {
+    let mut marker =
+        serde_json::to_vec_pretty(&serde_json::json!({ "id": id, "version": version }))
+            .expect("a JSON object of two strings serializes");
+    marker.push(b'\n');
+    marker
 }
 
 fn platform_runtime_entrypoint(entrypoint: &str, windows: bool) -> String {
@@ -455,4 +466,16 @@ mod platform_path_tests {
             "runtime/index.js"
         );
     }
+}
+
+#[test]
+fn rejects_case_folded_collisions_on_every_filesystem() {
+    let entries = BTreeMap::from([
+        ("Readme.txt".into(), b"first".to_vec()),
+        ("README.TXT".into(), b"second".to_vec()),
+    ]);
+    assert!(matches!(
+        reject_normalized_collisions(&entries),
+        Err(PackageError::DuplicatePath { .. })
+    ));
 }

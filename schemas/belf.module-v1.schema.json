@@ -10,7 +10,6 @@
     "displayName",
     "version",
     "compatibility",
-    "runtime",
     "dependsOn",
     "permissions",
     "routes",
@@ -21,6 +20,10 @@
     "hooks",
     "tests"
   ],
+  "oneOf": [
+    { "required": ["runtime"] },
+    { "required": ["executionProfiles"] }
+  ],
   "properties": {
     "schemaVersion": { "const": 1 },
     "id": { "$ref": "#/$defs/moduleId" },
@@ -28,6 +31,11 @@
     "version": { "type": "string", "minLength": 1 },
     "compatibility": { "$ref": "#/$defs/compatibility" },
     "runtime": { "$ref": "#/$defs/runtime" },
+    "executionProfiles": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/executionProfile" }
+    },
     "clientRequirements": { "$ref": "#/$defs/clientRequirements" },
     "dependsOn": {
       "type": "array",
@@ -91,6 +99,78 @@
         "language": { "type": "string", "minLength": 1 },
         "entrypoint": { "type": "string", "minLength": 1 }
       }
+    },
+    "executionProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "language", "transport"],
+      "properties": {
+        "id": { "$ref": "#/$defs/moduleId" },
+        "kind": { "enum": ["native-sidecar", "worker", "saas-service", "web-extension"] },
+        "language": { "type": "string", "minLength": 1 },
+        "entrypoint": { "type": "string", "minLength": 1 },
+        "platforms": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "linux-arm64": { "type": "string", "minLength": 1 },
+            "linux-x64": { "type": "string", "minLength": 1 },
+            "osx-arm64": { "type": "string", "minLength": 1 },
+            "osx-x64": { "type": "string", "minLength": 1 },
+            "win-arm64": { "type": "string", "minLength": 1 },
+            "win-x64": { "type": "string", "minLength": 1 }
+          }
+        },
+        "transport": { "enum": ["stdio", "named-pipe", "unix-socket", "https"] },
+        "lifecycle": { "enum": ["child-process", "system-service"] },
+        "dockerfile": { "type": "string", "minLength": 1 }
+      },
+      "oneOf": [
+        {
+          "required": ["lifecycle"],
+          "properties": {
+            "kind": { "const": "native-sidecar" },
+            "dockerfile": false
+          },
+          "allOf": [
+            {
+              "oneOf": [
+                { "properties": { "transport": { "const": "stdio" }, "lifecycle": { "const": "child-process" } } },
+                { "properties": { "transport": { "enum": ["named-pipe", "unix-socket"] }, "lifecycle": { "const": "system-service" } } }
+              ]
+            },
+            {
+              "oneOf": [
+                { "required": ["entrypoint"], "properties": { "platforms": false } },
+                { "required": ["platforms"], "properties": { "entrypoint": false } }
+              ]
+            }
+          ]
+        },
+        {
+          "required": ["entrypoint"],
+          "properties": {
+            "kind": { "const": "worker" }, "transport": { "const": "https" },
+            "entrypoint": { "type": "string", "pattern": "[.](?:m?js|wasm)$" },
+            "platforms": false, "lifecycle": false, "dockerfile": false
+          }
+        },
+        {
+          "required": ["entrypoint", "dockerfile"],
+          "properties": {
+            "kind": { "const": "saas-service" }, "transport": { "const": "https" },
+            "platforms": false, "lifecycle": false
+          }
+        },
+        {
+          "required": ["entrypoint"],
+          "properties": {
+            "kind": { "const": "web-extension" }, "transport": { "const": "https" },
+            "platforms": false, "lifecycle": false, "dockerfile": false
+          }
+        }
+      ]
     },
     "clientRequirements": {
       "type": "object",

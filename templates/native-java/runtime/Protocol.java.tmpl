@@ -1,0 +1,52 @@
+package uz.belf.modules.{{flat_id}}.runtime;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service;
+
+/** Module Protocol v1 handling for the stdio runtime. */
+public final class Protocol {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private Protocol() {}
+
+    /** The JSON mapper the runtime reads and writes envelopes with. */
+    public static ObjectMapper json() {
+        return JSON;
+    }
+
+    /** Answers one Module Protocol v1 request envelope. */
+    public static ObjectNode handle(JsonNode envelope) {
+        if (envelope.path("protocolVersion").asInt() != 1
+                || !"health".equals(envelope.path("kind").asText())) {
+            throw new IllegalArgumentException(
+                    "runtime accepts a Module Protocol v1 health request");
+        }
+        ObjectNode response = envelope("%s:result".formatted(envelope.path("messageId").asText()));
+        response.putObject("payload").put("status", "ok");
+        return response;
+    }
+
+    /** The request a host sends to check that the module is ready. */
+    public static ObjectNode healthRequest() {
+        ObjectNode request = envelope("health-check");
+        request.putObject("payload");
+        return request;
+    }
+
+    private static ObjectNode envelope(String messageId) {
+        ObjectNode envelope = JSON.createObjectNode();
+        envelope.put("protocolVersion", 1);
+        envelope.put("messageId", messageId);
+        envelope.put("moduleId", {{pascal_id}}Service.MODULE_ID);
+        envelope.putNull("organizationId");
+        envelope.put("kind", "health");
+        envelope.put("name", {{pascal_id}}Service.MODULE_ID + ".health");
+        envelope.put("timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+        envelope.putNull("idempotencyKey");
+        return envelope;
+    }
+}

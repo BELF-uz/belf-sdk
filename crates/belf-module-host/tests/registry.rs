@@ -109,14 +109,14 @@ fn rejects_an_unsupported_registry_schema() {
     let temp = TestDirectory::new("compatibility");
 
     let mut unsupported_schema = registry(vec![]);
-    unsupported_schema["schemaVersion"] = json!(2);
+    unsupported_schema["schemaVersion"] = json!(3);
     let error = RuntimeRegistry::load(
         &temp.registry(&unsupported_schema),
         &current_core(),
         &current_client(),
     )
     .unwrap_err();
-    assert!(matches!(error, RegistryError::UnsupportedSchema(2)));
+    assert!(matches!(error, RegistryError::UnsupportedSchema(3)));
 }
 
 #[test]
@@ -208,6 +208,73 @@ fn ignores_non_native_entries_but_rejects_unsafe_native_entrypoints() {
         RuntimeRegistry::load(&temp.registry(&registry(vec![traversal])), &current_core(), &current_client()),
         Err(RegistryError::UnsafeRegistryPath { field, .. }) if field == "runtime.entrypoint"
     ));
+}
+
+#[test]
+fn only_launches_child_stdio_and_rejects_mixed_registries() {
+    let temp = TestDirectory::new("profiles");
+    let load = |m| {
+        RuntimeRegistry::load(
+            &temp.registry(&registry(vec![m])),
+            &current_core(),
+            &current_client(),
+        )
+    };
+    let mut m = module("calendar", "^1", 1);
+    m["executionProfiles"] = json!([
+        {"id":"service","kind":"native-sidecar","transport":"named-pipe","lifecycle":"system-service","language":"csharp","entrypoint":"bin/service"},
+        {"id":"ui","kind":"web-extension","transport":"https","language":"javascript","entrypoint":"dist/ui.js"}
+    ]);
+    assert!(load(m.clone()).is_err());
+    m.as_object_mut().unwrap().remove("runtime");
+    assert!(load(m.clone()).unwrap().modules.is_empty());
+    m["executionProfiles"][0]["transport"] = json!("stdio");
+    assert!(load(m.clone()).is_err());
+    m["executionProfiles"][0]["lifecycle"] = json!("child-process");
+    assert_eq!(
+        load(m.clone()).unwrap().modules[0].runtime.entrypoint,
+        Path::new("bin/service")
+    );
+    m["executionProfiles"][1]["id"] = json!("service");
+    assert!(load(m).is_err());
+}
+
+#[test]
+fn launches_only_the_executable_built_for_this_platform() {
+    let temp = TestDirectory::new("platforms");
+    let load = |m| {
+        RuntimeRegistry::load(
+            &temp.registry(&registry(vec![m])),
+            &current_core(),
+            &current_client(),
+        )
+    };
+    let Some(platform) = belf_module_protocol::current_platform() else {
+        return;
+    };
+    let other = belf_module_protocol::NATIVE_PLATFORMS
+        .iter()
+        .find(|known| **known != platform)
+        .unwrap();
+    let mut m = module("calendar", "^1", 1);
+    m.as_object_mut().unwrap().remove("runtime");
+    let platforms = [platform, other]
+        .into_iter()
+        .map(|rid| (rid.to_owned(), json!(format!("bin/{rid}/calendar"))))
+        .collect::<serde_json::Map<_, _>>();
+    m["executionProfiles"] = json!([
+        {"id":"desktop","kind":"native-sidecar","transport":"stdio","lifecycle":"child-process","language":"rust",
+         "platforms": platforms}
+    ]);
+    assert_eq!(
+        load(m.clone()).unwrap().modules[0].runtime.entrypoint,
+        Path::new(&format!("bin/{platform}/calendar"))
+    );
+    m["executionProfiles"][0]["platforms"]
+        .as_object_mut()
+        .unwrap()
+        .remove(platform);
+    assert!(load(m).unwrap().modules.is_empty());
 }
 
 #[test]

@@ -35,7 +35,12 @@ an endpoint client should depend directly on the two small runtime crates.
 
 For every enabled native registry entry, the host follows this sequence:
 
-1. Load registry schema version 1 and project only `runtime.kind: native`.
+1. Load registry schema version 1 or 2 and project only modules the client
+   starts as a child process: `runtime.kind: native` in version 1, or the one
+   `native-sidecar` profile with `stdio` transport in version 2, using its
+   entrypoint for the current platform. Workers, SaaS services, web
+   extensions, and sidecars without an executable for this platform are
+   skipped.
 2. Verify the immutable module ID, semantic module version, protocol version,
    core version range, client version range (`clientRequirements.version`),
    and all registry paths. A module outside the protocol, core, or client

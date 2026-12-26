@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use belf_module_protocol::is_canonical_module_id;
+use belf_module_protocol::{
+    ExecutionProfile, ExecutionTransport, current_platform, is_canonical_module_id,
+};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
 use thiserror::Error;
@@ -16,8 +18,12 @@ pub struct RuntimeRegistry {
     pub unavailable: Vec<UnavailableModule>,
 }
 
+/// Version 1 registries carry `runtime`; version 2 registries carry
+/// `executionProfiles`. Both are read for one release.
+const SUPPORTED_SCHEMAS: [u32; 2] = [1, 2];
+
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(try_from = "RegistryEntry")]
 pub struct RuntimeModule {
     pub id: String,
     pub version: String,
@@ -27,6 +33,97 @@ pub struct RuntimeModule {
     pub compatibility: RuntimeCompatibility,
     pub runtime: RuntimeDescriptor,
     pub client_requirements: Option<ClientRequirements>,
+}
+
+// Accept the previous registry for one release, while preserving the native
+// process host's public runtime descriptor for existing callers.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RegistryEntry {
+    id: String,
+    version: String,
+    directory: String,
+    manifest: PathBuf,
+    contract: PathBuf,
+    compatibility: RuntimeCompatibility,
+    #[serde(default, deserialize_with = "present")]
+    runtime: Option<RuntimeDescriptor>,
+    #[serde(default, deserialize_with = "present")]
+    execution_profiles: Option<Vec<ExecutionProfile>>,
+    client_requirements: Option<ClientRequirements>,
+}
+
+// An explicitly supplied null cannot conceal a mixed legacy/portable input.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+impl TryFrom<RegistryEntry> for RuntimeModule {
+    type Error = String;
+
+    fn try_from(entry: RegistryEntry) -> Result<Self, Self::Error> {
+        let runtime = match (entry.runtime, entry.execution_profiles) {
+            (Some(runtime), None) => runtime,
+            (None, Some(profiles)) if !profiles.is_empty() => {
+                let mut child = None;
+                let mut previous: Option<&str> = None;
+                for profile in &profiles {
+                    if previous.is_some_and(|id| id >= profile.id.as_str()) {
+                        return Err(format!(
+                            "{}: profile IDs must be unique and sorted",
+                            entry.id
+                        ));
+                    }
+                    previous = Some(&profile.id);
+                    profile
+                        .validate(&entry.id)
+                        .map_err(|error| format!("{}: {error}", entry.id))?;
+                    if profile.transport == ExecutionTransport::Stdio
+                        && child.replace(profile).is_some()
+                    {
+                        return Err(format!("{}: ambiguous native child profiles", entry.id));
+                    }
+                }
+                // A worker, service or web extension must never be started as a
+                // local child process, and neither may a sidecar without an
+                // executable for this platform. RuntimeRegistry filters these.
+                let platform = current_platform();
+                match child.and_then(|profile| Some((profile, profile.entrypoint_for(platform)?))) {
+                    Some((profile, entrypoint)) => RuntimeDescriptor {
+                        kind: "native".into(),
+                        language: profile.language.clone(),
+                        entrypoint: entrypoint.into(),
+                    },
+                    None => {
+                        let selected = child.unwrap_or(&profiles[0]);
+                        RuntimeDescriptor {
+                            kind: "unsupported".into(),
+                            language: selected.language.clone(),
+                            entrypoint: selected.files().next().unwrap_or_default().into(),
+                        }
+                    }
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "{}: expected one runtime or a nonempty executionProfiles array",
+                    entry.id
+                ));
+            }
+        };
+        Ok(Self {
+            id: entry.id,
+            version: entry.version,
+            directory: entry.directory,
+            manifest: entry.manifest,
+            contract: entry.contract,
+            compatibility: entry.compatibility,
+            runtime,
+            client_requirements: entry.client_requirements,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -94,7 +191,7 @@ impl RuntimeRegistry {
                 path: path.to_path_buf(),
                 source,
             })?;
-        if registry.schema_version != 1 {
+        if !SUPPORTED_SCHEMAS.contains(&registry.schema_version) {
             return Err(RegistryError::UnsupportedSchema(registry.schema_version));
         }
         registry
@@ -109,7 +206,7 @@ impl RuntimeRegistry {
         core_version: &Version,
         client_version: &Version,
     ) -> Result<(), RegistryError> {
-        if self.schema_version != 1 {
+        if !SUPPORTED_SCHEMAS.contains(&self.schema_version) {
             return Err(RegistryError::UnsupportedSchema(self.schema_version));
         }
 

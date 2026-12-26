@@ -1,0 +1,24 @@
+use belf_module::protocol::{handle_envelope, health_request};
+use belf_module::service::{MODULE_ID, describe};
+
+#[test]
+fn runtime_answers_health_requests() {
+    let response = handle_envelope(&health_request()).expect("a health request is accepted");
+    assert_eq!(response["moduleId"], MODULE_ID);
+    assert_eq!(response["messageId"], "health-check:result");
+    assert_eq!(response["payload"]["status"], "ok");
+}
+
+#[test]
+fn runtime_rejects_requests_it_does_not_handle() {
+    let mut request = health_request();
+    request["kind"] = "command".into();
+    assert!(handle_envelope(&request).is_err());
+}
+
+#[test]
+fn service_describes_the_module_for_an_organization() {
+    let description = describe("org-1");
+    assert_eq!(description.module_id, "{{module_id}}");
+    assert_eq!(description.organization_id, "org-1");
+}
