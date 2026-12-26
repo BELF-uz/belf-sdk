@@ -123,6 +123,7 @@ dependencies = [
 name = "belf-sdk"
 version = "0.1.0"
 dependencies = [
+ "belf-module-host",
  "belf-module-protocol",
  "chrono",
  "regex",
