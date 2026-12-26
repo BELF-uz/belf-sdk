@@ -167,7 +167,13 @@ fn smoke_test_packaged_runtime(archive_path: &Path, destination: &Path) {
         // module whose default export answers POST requests.
         (ExecutionProfileKind::Worker, "typescript") => {
             let mut command = Command::new("node");
-            command.args(["--input-type=module", "-e", WORKER_SMOKE_TEST, entrypoint]);
+            command.args([
+                "--input-type=module",
+                "-e",
+                WORKER_SMOKE_TEST,
+                entrypoint,
+                manifest.id.as_str(),
+            ]);
             command
         }
         (ExecutionProfileKind::NativeSidecar, "csharp") => {
@@ -190,12 +196,12 @@ fn smoke_test_packaged_runtime(archive_path: &Path, destination: &Path) {
 const WORKER_SMOKE_TEST: &str = r#"
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-const worker = (await import(pathToFileURL(resolve(process.argv[1])).href)).default;
+const [entrypoint, moduleId] = process.argv.slice(1);
+const worker = (await import(pathToFileURL(resolve(entrypoint)).href)).default;
 const response = await worker.fetch(new Request("https://module.invalid/", {
   method: "POST",
-  body: JSON.stringify({ protocolVersion: 1, messageId: "smoke", moduleId: "smoke", organizationId: null,
-    deviceId: null, kind: "health", name: "smoke.health", timestamp: "2026-12-26T00:00:00Z",
-    idempotencyKey: null, payload: {} }),
+  body: JSON.stringify({ protocolVersion: 1, messageId: "smoke", moduleId, kind: "health",
+    name: `${moduleId}.health`, timestamp: "2026-12-26T00:00:00Z", payload: {} }),
 }));
 if (response.status !== 200) throw new Error(`worker answered ${response.status}`);
 process.stdout.write(await response.text());
