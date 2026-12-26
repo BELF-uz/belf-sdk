@@ -139,8 +139,19 @@ fn doctor_reports_required_and_optional_language_toolchains() {
 fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
     let temp = TestDirectory::new("inventory");
     let root = temp.strict_module();
+    let manifest = ModuleManifest::load(&root.join("belf.module.yaml")).unwrap();
     fs::create_dir_all(root.join("obj")).unwrap();
     fs::write(root.join("obj/restore-cache.json"), "machine-local").unwrap();
+    fs::create_dir_all(root.join("src/example/bin/Debug")).unwrap();
+    fs::write(
+        root.join("src/example/bin/Debug/example.runtimeconfig.json"),
+        "machine-local",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join(".superpowers/ledger")).unwrap();
+    fs::write(root.join(".superpowers/ledger/progress.md"), "local").unwrap();
+    fs::create_dir_all(root.join("artifacts/old-rid")).unwrap();
+    fs::write(root.join("artifacts/old-rid/archive.sha256"), "local").unwrap();
 
     let result = package_module(&root, &temp.0.join("out")).unwrap();
     let file = fs::File::open(&result.archive_path).unwrap();
@@ -174,8 +185,13 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
         );
     }
     assert!(!names.iter().any(|name| name.starts_with("obj/")));
+    assert!(!names.iter().any(|name| name.contains("/bin/Debug/")));
+    assert!(!names.iter().any(|name| name.starts_with(".superpowers/")));
+    assert!(!names.iter().any(|name| name.starts_with("artifacts/")));
+    assert!(!names.iter().any(|name| name.contains('\\')));
     for index in 0..archive.len() {
         let entry = archive.by_index(index).unwrap();
+        let entry_name = entry.name().unwrap().into_owned();
         let modified = entry.last_modified().unwrap();
         assert_eq!(modified.year(), 1980);
         assert_eq!(modified.month(), 1);
@@ -183,6 +199,16 @@ fn package_contains_sorted_inventory_hashes_and_fixed_timestamps() {
         assert_eq!(modified.hour(), 0);
         assert_eq!(modified.minute(), 0);
         assert_eq!(modified.second(), 0);
+        assert_eq!(
+            entry.unix_mode().map(|mode| mode & 0o777),
+            Some(if entry_name == manifest.runtime.entrypoint {
+                0o755
+            } else {
+                0o644
+            }),
+            "unexpected archive mode for {}",
+            entry_name
+        );
     }
 
     let mut checksum_file = archive.by_name("SHA256SUMS").unwrap();
@@ -342,4 +368,44 @@ fn set_test_commands(root: &Path, commands: &[&str]) {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn packaging_keeps_an_entrypoint_inside_otherwise_skipped_directories() {
+    let temp = TestDirectory::new("nested-entrypoint");
+    let root = temp.strict_module();
+    let manifest_path = root.join("belf.module.yaml");
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains("entrypoint: runtime/index.js"));
+    fs::write(
+        &manifest_path,
+        manifest.replace(
+            "entrypoint: runtime/index.js",
+            "entrypoint: artifacts/dist/bin/index.js",
+        ),
+    )
+    .unwrap();
+    let output = root.join("artifacts/dist/bin");
+    fs::create_dir_all(&output).unwrap();
+    fs::copy(root.join("runtime/index.js"), output.join("index.js")).unwrap();
+    fs::write(output.join("helper.js"), "export {};\n").unwrap();
+    fs::write(root.join("artifacts/dist/build.log"), "local").unwrap();
+    fs::create_dir_all(root.join("artifacts/old-rid")).unwrap();
+    fs::write(root.join("artifacts/old-rid/archive.sha256"), "local").unwrap();
+    fs::create_dir_all(root.join("docs/artifacts")).unwrap();
+    fs::write(root.join("docs/artifacts/diagram.md"), "# Diagram\n").unwrap();
+    generate_bindings(&root).unwrap();
+
+    let result = package_module(&root, &temp.0.join("out")).unwrap();
+    let names: Vec<_> = result.files.iter().map(|file| file.path.as_str()).collect();
+
+    assert!(names.contains(&"artifacts/dist/bin/index.js"));
+    assert!(names.contains(&"artifacts/dist/bin/helper.js"));
+    assert!(names.contains(&"docs/artifacts/diagram.md"));
+    assert!(!names.contains(&"artifacts/dist/build.log"));
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with("artifacts/old-rid/"))
+    );
 }

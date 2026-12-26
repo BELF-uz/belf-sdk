@@ -35,6 +35,10 @@ const REQUIRED_DOCS: &[(&str, &[&str])] = &[
         &["# Backend host integration", "## Extension interfaces"],
     ),
     (
+        "docs/native-module-runtime.md",
+        &["# Native module runtime", "## Host lifecycle"],
+    ),
+    (
         "docs/database-and-supabase.md",
         &["# Database and Supabase", "## Ownership rules"],
     ),

@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/belf-cli", "crates/belf-sdk"]
+members = [
+    "crates/belf-cli",
+    "crates/belf-module-host",
+    "crates/belf-module-protocol",
+    "crates/belf-sdk",
+]
 resolver = "2"
 
 [workspace.package]

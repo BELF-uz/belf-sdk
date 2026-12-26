@@ -11,6 +11,7 @@ name = "belf_sdk"
 path = "src/lib.rs"
 
 [dependencies]
+belf-module-protocol = { path = "../belf-module-protocol" }
 chrono.workspace = true
 regex.workspace = true
 semver.workspace = true
@@ -21,3 +22,6 @@ sha2.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 
+
+[dev-dependencies]
+belf-module-host = { path = "../belf-module-host" }

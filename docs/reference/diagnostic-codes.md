@@ -77,6 +77,7 @@ gate.
 | `BELF-PROTOCOL-MESSAGE-ID` | Message ID is not a safe opaque ID. |
 | `BELF-PROTOCOL-MODULE-ID` | Envelope module ID is not canonical. |
 | `BELF-PROTOCOL-ORGANIZATION-ID` | Required organization ID is absent or unsafe. |
+| `BELF-PROTOCOL-DEVICE-ID` | Optional trusted device ID is unsafe. |
 | `BELF-PROTOCOL-TIMESTAMP` | Timestamp is not RFC 3339. |
 | `BELF-PROTOCOL-IDEMPOTENCY` | Required idempotency key is absent or unsafe. |
 | `BELF-PROTOCOL-NAME` | Message name is outside the module namespace. |

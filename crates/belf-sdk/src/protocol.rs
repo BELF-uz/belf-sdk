@@ -1,20 +1,12 @@
 use chrono::DateTime;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::{ContractField, ContractType, ModuleContract, ModuleId, ValidationReport};
 
-pub const PROTOCOL_SCHEMA: &str = include_str!("../../../protocol/module-protocol-v1.schema.json");
+pub use belf_module_protocol::MessageKind;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MessageKind {
-    Command,
-    Result,
-    Event,
-    Error,
-    Health,
-}
+pub const PROTOCOL_SCHEMA: &str = include_str!("../../../protocol/module-protocol-v1.schema.json");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -22,12 +14,37 @@ pub struct ProtocolEnvelope {
     pub protocol_version: u32,
     pub message_id: String,
     pub module_id: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
     pub organization_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
+    pub device_id: Option<String>,
     pub kind: MessageKind,
     pub name: String,
     pub timestamp: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
     pub idempotency_key: Option<String>,
     pub payload: Value,
+}
+
+/// Absent optional fields are omitted, never written as `null`: the protocol
+/// schema and the native host reject `null` for these fields.
+fn deserialize_optional_non_null<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
 }
 
 impl ProtocolEnvelope {
@@ -76,6 +93,16 @@ impl ProtocolEnvelope {
                 "organizationId is required for command, result, and event messages",
             ),
             _ => {}
+        }
+
+        if let Some(value) = self.device_id.as_deref()
+            && !is_opaque_id(value)
+        {
+            report.error(
+                "BELF-PROTOCOL-DEVICE-ID",
+                "deviceId",
+                "deviceId must be a safe opaque identifier",
+            );
         }
 
         if DateTime::parse_from_rfc3339(&self.timestamp).is_err() {
@@ -183,6 +210,40 @@ impl ProtocolEnvelope {
             validate_named_payload(contract, type_name, &self.payload, "payload", &mut report);
         }
         report
+    }
+}
+
+impl From<&ProtocolEnvelope> for belf_module_protocol::ProtocolEnvelope {
+    fn from(envelope: &ProtocolEnvelope) -> Self {
+        Self {
+            protocol_version: envelope.protocol_version,
+            message_id: envelope.message_id.clone(),
+            module_id: envelope.module_id.clone(),
+            organization_id: envelope.organization_id.clone(),
+            device_id: envelope.device_id.clone(),
+            kind: envelope.kind,
+            name: envelope.name.clone(),
+            timestamp: envelope.timestamp.clone(),
+            idempotency_key: envelope.idempotency_key.clone(),
+            payload: envelope.payload.clone(),
+        }
+    }
+}
+
+impl From<belf_module_protocol::ProtocolEnvelope> for ProtocolEnvelope {
+    fn from(envelope: belf_module_protocol::ProtocolEnvelope) -> Self {
+        Self {
+            protocol_version: envelope.protocol_version,
+            message_id: envelope.message_id,
+            module_id: envelope.module_id,
+            organization_id: envelope.organization_id,
+            device_id: envelope.device_id,
+            kind: envelope.kind,
+            name: envelope.name,
+            timestamp: envelope.timestamp,
+            idempotency_key: envelope.idempotency_key,
+            payload: envelope.payload,
+        }
     }
 }
 
