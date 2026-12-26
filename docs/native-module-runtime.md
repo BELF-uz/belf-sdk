@@ -37,19 +37,69 @@ For every enabled native registry entry, the host follows this sequence:
 
 1. Load registry schema version 1 and project only `runtime.kind: native`.
 2. Verify the immutable module ID, semantic module version, protocol version,
-   core version range, client version range, and all registry paths.
+   core version range, client version range (`clientRequirements.version`),
+   and all registry paths. A module outside the protocol, core, or client
+   range is listed in `unavailable` instead of failing the registry.
 3. Resolve `modules/<id>/current.json` and require its ID/version to match the
    registry entry.
 4. Resolve `versions/<version>/module.json` and require the same identity.
 5. Reject a disabled marker, symlink, absolute path, traversal component,
    missing executable, or canonical path outside the version directory.
-6. Spawn the declared executable with `--stdio` and private piped standard
-   input, output, and error streams.
-7. Require one valid `health` envelope named `ready` before the startup timeout.
+6. Spawn the declared entrypoint with `--stdio`, a cleared environment, and
+   private piped standard input, output, and error streams.
+7. Require one valid `health` envelope named `ready` with `status: "ready"` or
+   `status: "ok"` before the startup timeout.
 8. Dispatch commands serially, correlate exactly one `result` or `error` by
-   message ID and name, and queue valid ID-only events independently.
+   message ID (and, for a result, name), and queue valid ID-only events
+   independently. Commands and events stay inside the session scope.
 9. On shutdown, close standard input, wait for the configured grace period,
-   then terminate a process that did not exit.
+   then terminate a process that did not exit. Descendants the module started
+   are stopped as well.
+
+### Launchers
+
+The host starts a compiled executable directly. Other entrypoints start
+through their runtime, found on the inherited `PATH`:
+
+| Entrypoint | Command |
+| --- | --- |
+| `.dll` | `dotnet <entrypoint> --stdio` |
+| `.jar` | `java -jar <entrypoint> --stdio` |
+| `.py` | `python3`, then `python`; on Windows `py -3`, then `python`, then `python3` |
+| `.js`, `.mjs`, `.cjs` | `node <entrypoint> --stdio` |
+
+A later candidate is tried only when the earlier program is not installed.
+Only the entrypoint file is hash-checked; the runtime is whatever the endpoint
+has installed. A module that must not depend on an installed runtime ships a
+self-contained executable instead.
+
+### Environment
+
+The module process starts from an empty environment. `LaunchOptions` copies
+only the variables named in `inherited_environment`, by default
+`DEFAULT_INHERITED_ENVIRONMENT` (`PATH`, home and temporary directories,
+locale, time zone, Windows system directories, `DOTNET_ROOT`, and
+`JAVA_HOME`), and then sets the explicit pairs in `environment`. Host
+credentials and session tokens in other variables never reach the module.
+
+### Session scope
+
+`ModuleProcess::spawn` takes a `SessionScope` with the organization and,
+optionally, the device the session acts for. `invoke` rejects a command whose
+`organizationId` or `deviceId` differs, with `ModuleHostError::OutOfScope`,
+before writing it; the session stays usable. An event for another
+organization, or one that names another device, is a module fault: it fails
+the session. An event without `deviceId` is an organization-wide change and is
+accepted.
+
+### Process tree
+
+On Unix the module leads its own process group. On Windows it runs in a Job
+Object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. When the module
+exits, the host stops the rest of its tree before collecting the exit status,
+so a descendant that inherited the protocol pipes cannot keep the session
+open. On Unix the unreaped leader keeps the group ID reserved, so the signal
+cannot reach an unrelated process that reused it.
 
 The current process host manages one process instance per `ModuleProcess`.
 Restart policy, capped exponential backoff, a circuit breaker, OS sandboxing,
@@ -114,8 +164,10 @@ limit is exceeded and reports the observed lower bound. EOF before a newline,
 invalid UTF-8, malformed JSON, and unknown envelope fields are errors. The
 default limit is 1 MiB, but a product may select a smaller limit.
 
-Results and errors reuse the command `messageId` and `name`. A second terminal
-response for a completed ID is a protocol violation. Events have independent
+Results reuse the command `messageId` and `name`; errors reuse the
+`messageId` and carry their own `<moduleId>.` error name. Both repeat the
+command `organizationId` and `deviceId`. A second terminal response for a
+completed ID is a protocol violation. Events have independent
 message and idempotency IDs and remain queued while the host waits for a result.
 
 ## Limits and failure behavior
@@ -126,14 +178,23 @@ message and idempotency IDs and remain queued while the host waits for a result.
 - startup health timeout;
 - command timeout;
 - graceful shutdown timeout;
-- retained standard-error bytes.
+- retained standard-error bytes;
+- pending frames, queued events, tracked IDs, and frames read per poll.
+
+Frames that arrive while no command is pending are drained before the next
+command is written, so an orphan or duplicate response is caught first. The
+drain reads up to the pending-frame bound plus the event-queue bound; only a
+module that keeps writing past that is reported as `QueueOverflow`.
 
 Standard error is always drained so a noisy module cannot deadlock on a full
 pipe. Only the configured prefix is retained; `ModuleDiagnostics.truncated`
 reports omitted bytes. Payloads are not copied into logs by this crate.
 
 A startup timeout, malformed output, wrong module identity, unexpected command,
-or response-correlation failure rejects the session. A command timeout stops
+out-of-scope event, or response-correlation failure rejects the session. A
+health report with a status other than `ready` or `ok` marks the session
+`Unhealthy` and stops command dispatch until the module reports a healthy
+status again. A command timeout stops
 the process because a later result would make the stream ambiguous. Unexpected
 process exit reports its exit code when available. These failures affect only
 that module; the calling client decides how to render availability and whether
@@ -146,14 +207,18 @@ The typical client flow is:
 ```rust,no_run
 use std::path::Path;
 use semver::Version;
-use belf_module_host::{HostLimits, InstalledModule, ModuleProcess, RuntimeRegistry};
+use belf_module_host::{
+    InstalledModule, LaunchOptions, ModuleProcess, RuntimeRegistry, SessionScope,
+};
 
 let core = Version::parse("1.4.0")?;
-let registry = RuntimeRegistry::load(Path::new("registry.json"), &core)?;
+let client = Version::parse("1.2.0")?;
+let registry = RuntimeRegistry::load(Path::new("registry.json"), &core, &client)?;
 
 for descriptor in registry.modules {
     let installed = InstalledModule::resolve(Path::new("modules"), &descriptor)?;
-    let process = ModuleProcess::spawn(installed, HostLimits::default())?;
+    let scope = SessionScope::new("org_42", Some("device_17".to_owned()));
+    let process = ModuleProcess::spawn(installed, scope, LaunchOptions::default())?;
     // Store `process` in the client ModuleManager; do not expose it directly
     // to remote WebView content.
     drop(process);
@@ -170,11 +235,15 @@ service or package-signature verifier.
 
 A native module executable must:
 
-- accept `--stdio` and emit a valid `ready` health message;
+- accept `--stdio` and emit a valid `ready` health message with
+  `status: "ready"` before reading commands;
+- omit absent optional envelope members instead of writing `null`;
 - reserve standard output for protocol frames and use standard error for logs;
 - read until EOF and exit promptly after the host closes standard input;
 - validate commands against its generated contract before service execution;
-- return one terminal result/error with the request message ID and name;
+- return one terminal result with the request message ID, name, organization,
+  and device, or one error with the request message ID, organization, device,
+  and its own error name;
 - publish only ID-only, idempotent events;
 - keep screenshots and other personal content in module-owned bounded storage,
   exposing opaque artifact IDs through typed commands;
