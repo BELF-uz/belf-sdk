@@ -55,6 +55,20 @@ fn main() {
             return;
         }
         "orphan" => write(&result(&fixture_command("future", "org_123"))),
+        "idle-events" => {
+            for index in 0..20 {
+                write(&flood_event(index));
+            }
+        }
+        "graceful-with-helper" => {
+            #[allow(clippy::zombie_processes)]
+            let helper = Command::new(std::env::current_exe().expect("fixture executable"))
+                .arg("--pipe-holder")
+                .stdin(Stdio::null())
+                .spawn()
+                .expect("pipe holder");
+            fs::write("helper-pid", helper.id().to_string()).expect("helper pid");
+        }
         "flood" => {
             for index in 0..100 {
                 write(&flood_event(index));
@@ -73,6 +87,41 @@ fn main() {
             "crash" => std::process::exit(17),
             "timeout" => thread::sleep(Duration::from_secs(5)),
             "event" => write(&event(&command)),
+            "event-other-organization" => {
+                let mut event = event(&command);
+                event.organization_id = Some("org_other".to_owned());
+                write(&event);
+            }
+            "event-other-device" => {
+                let mut event = event(&command);
+                event.device_id = Some("device_other".to_owned());
+                write(&event);
+            }
+            "degraded" => {
+                let mut report = health("employee-monitoring");
+                report.message_id = "health_degraded".to_owned();
+                report.name = "status".to_owned();
+                report.payload = json!({ "status": "degraded" });
+                write(&report);
+            }
+            "error" => {
+                let mut error = result(&command);
+                error.kind = MessageKind::Error;
+                error.name = "employee-monitoring.not-found".to_owned();
+                error.payload = json!({ "code": "not-found" });
+                write(&error);
+                continue;
+            }
+            "environment" => {
+                let mut report = result(&command);
+                report.payload = json!({
+                    "path": std::env::var_os("PATH").is_some(),
+                    "manifestDir": std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
+                    "extra": std::env::var("BELF_FIXTURE_EXTRA").ok(),
+                });
+                write(&report);
+                continue;
+            }
             "event-then-exit" => {
                 write(&event(&command));
                 std::process::exit(19);
