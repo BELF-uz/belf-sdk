@@ -540,10 +540,11 @@ fn native_kotlin_scaffold_builds_a_runtime_jar_with_maven() {
     assert!(pom.contains("<artifactId>billing-sync</artifactId>"));
     assert!(pom.contains("<mainClass>uz.belf.modules.billingsync.runtime.MainKt</mainClass>"));
     assert!(!pom.contains("{{"));
+    // Kotlin string templates survive placeholder rendering.
     assert!(
-        fs::read_to_string(result.root.join("runtime/Protocol.kt"))
+        fs::read_to_string(result.root.join("tests/integration/RuntimeTest.kt"))
             .unwrap()
-            .contains("put(\"name\", \"${BillingSyncService.MODULE_ID}.health\")")
+            .contains("\"${BillingSyncService.MODULE_ID}.unknown-command\"")
     );
 }
 

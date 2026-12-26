@@ -3,24 +3,48 @@
 // no `node:` imports, no file system and no process.
 //
 // The host sends one Module Protocol v1 envelope per POST request and expects
-// the result envelope as the JSON response.
+// the result or error envelope as the JSON response.
 
-export function handleEnvelope(envelope) {
-  if (envelope?.protocolVersion !== 1 || envelope?.kind !== "health") {
-    throw new Error("runtime accepts a Module Protocol v1 health request");
-  }
+const MODULE_ID = "{{module_id}}";
+
+// Absent optional members such as `organizationId`, `deviceId`, and
+// `idempotencyKey` are omitted; hosts reject `null` for them.
+function envelope(fields) {
   return {
     protocolVersion: 1,
-    messageId: `${envelope.messageId}:result`,
-    moduleId: "{{module_id}}",
-    organizationId: null,
-    deviceId: null,
-    kind: "health",
-    name: "{{module_id}}.health",
+    moduleId: MODULE_ID,
     timestamp: new Date().toISOString(),
-    idempotencyKey: null,
-    payload: { status: "ok" },
+    ...fields,
   };
+}
+
+export function handleEnvelope(request) {
+  if (request?.protocolVersion !== 1 || request?.moduleId !== MODULE_ID) {
+    throw new Error(`runtime accepts Module Protocol v1 envelopes for ${MODULE_ID}`);
+  }
+  if (request.kind === "health") {
+    return envelope({
+      messageId: `${request.messageId}:health`,
+      kind: "health",
+      name: `${MODULE_ID}.health`,
+      payload: { status: "ok" },
+    });
+  }
+  if (request.kind === "command") {
+    // The contract declares no commands yet. Every command gets an error that
+    // reuses its messageId and organization/device context.
+    const context = {};
+    if (request.organizationId !== undefined) context.organizationId = request.organizationId;
+    if (request.deviceId !== undefined) context.deviceId = request.deviceId;
+    return envelope({
+      messageId: request.messageId,
+      ...context,
+      kind: "error",
+      name: `${MODULE_ID}.unknown-command`,
+      payload: { command: request.name },
+    });
+  }
+  throw new Error(`runtime does not accept ${request.kind} messages`);
 }
 
 function json(value, status = 200) {

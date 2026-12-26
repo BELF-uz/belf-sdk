@@ -1,18 +1,47 @@
-use belf_module::protocol::{handle_envelope, health_request};
+use belf_module::protocol::{handle_envelope, health_request, ready_message};
 use belf_module::service::{MODULE_ID, describe};
+
+#[test]
+fn runtime_announces_readiness_without_null_members() {
+    let ready = ready_message();
+    assert_eq!(ready["kind"], "health");
+    assert_eq!(ready["name"], "ready");
+    assert_eq!(ready["payload"]["status"], "ready");
+    for member in ["organizationId", "deviceId", "idempotencyKey"] {
+        assert!(ready.get(member).is_none(), "{member} must be omitted");
+    }
+}
 
 #[test]
 fn runtime_answers_health_requests() {
     let response = handle_envelope(&health_request()).expect("a health request is accepted");
     assert_eq!(response["moduleId"], MODULE_ID);
-    assert_eq!(response["messageId"], "health-check:result");
+    assert_eq!(response["messageId"], "health-check:health");
     assert_eq!(response["payload"]["status"], "ok");
 }
 
 #[test]
-fn runtime_rejects_requests_it_does_not_handle() {
+fn runtime_answers_an_undeclared_command_with_a_correlated_error() {
     let mut request = health_request();
     request["kind"] = "command".into();
+    request["name"] = format!("{MODULE_ID}.missing").into();
+    request["organizationId"] = "org-1".into();
+    request["deviceId"] = "device-1".into();
+    request["idempotencyKey"] = "idem-1".into();
+
+    let response = handle_envelope(&request).expect("a command is answered");
+
+    assert_eq!(response["kind"], "error");
+    assert_eq!(response["messageId"], "health-check");
+    assert_eq!(response["name"], format!("{MODULE_ID}.unknown-command"));
+    assert_eq!(response["organizationId"], "org-1");
+    assert_eq!(response["deviceId"], "device-1");
+}
+
+#[test]
+fn runtime_rejects_envelopes_for_another_module() {
+    let mut request = health_request();
+    request["moduleId"] = "another-module".into();
     assert!(handle_envelope(&request).is_err());
 }
 

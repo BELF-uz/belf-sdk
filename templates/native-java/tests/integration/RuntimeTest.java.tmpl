@@ -1,6 +1,7 @@
 package uz.belf.modules.{{flat_id}}.tests.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -11,17 +12,47 @@ import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service;
 
 class RuntimeTest {
     @Test
+    void announcesReadinessWithoutNullMembers() {
+        JsonNode ready = Protocol.ready();
+        assertEquals("health", ready.path("kind").asText());
+        assertEquals("ready", ready.path("name").asText());
+        assertEquals("ready", ready.path("payload").path("status").asText());
+        for (String member : new String[] {"organizationId", "deviceId", "idempotencyKey"}) {
+            assertFalse(ready.has(member), member + " must be omitted");
+        }
+    }
+
+    @Test
     void answersHealthRequests() {
         JsonNode response = Protocol.handle(Protocol.healthRequest());
         assertEquals({{pascal_id}}Service.MODULE_ID, response.path("moduleId").asText());
-        assertEquals("health-check:result", response.path("messageId").asText());
+        assertEquals("health-check:health", response.path("messageId").asText());
         assertEquals("ok", response.path("payload").path("status").asText());
     }
 
     @Test
-    void rejectsRequestsItDoesNotHandle() {
+    void answersAnUndeclaredCommandWithACorrelatedError() {
         ObjectNode request = Protocol.healthRequest();
         request.put("kind", "command");
+        request.put("name", {{pascal_id}}Service.MODULE_ID + ".missing");
+        request.put("organizationId", "org-1");
+        request.put("deviceId", "device-1");
+        request.put("idempotencyKey", "idem-1");
+
+        JsonNode response = Protocol.handle(request);
+
+        assertEquals("error", response.path("kind").asText());
+        assertEquals("health-check", response.path("messageId").asText());
+        assertEquals(
+                {{pascal_id}}Service.MODULE_ID + ".unknown-command", response.path("name").asText());
+        assertEquals("org-1", response.path("organizationId").asText());
+        assertEquals("device-1", response.path("deviceId").asText());
+    }
+
+    @Test
+    void rejectsEnvelopesForAnotherModule() {
+        ObjectNode request = Protocol.healthRequest();
+        request.put("moduleId", "another-module");
         assertThrows(IllegalArgumentException.class, () -> Protocol.handle(request));
     }
 

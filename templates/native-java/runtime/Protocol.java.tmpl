@@ -7,9 +7,15 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service;
 
-/** Module Protocol v1 handling for the stdio runtime. */
+/**
+ * Module Protocol v1 handling for the stdio runtime.
+ *
+ * <p>Absent optional members such as {@code organizationId}, {@code deviceId}, and
+ * {@code idempotencyKey} are omitted; hosts reject {@code null} for them.
+ */
 public final class Protocol {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String MODULE_ID = {{pascal_id}}Service.MODULE_ID;
 
     private Protocol() {}
 
@@ -18,35 +24,62 @@ public final class Protocol {
         return JSON;
     }
 
-    /** Answers one Module Protocol v1 request envelope. */
-    public static ObjectNode handle(JsonNode envelope) {
-        if (envelope.path("protocolVersion").asInt() != 1
-                || !"health".equals(envelope.path("kind").asText())) {
-            throw new IllegalArgumentException(
-                    "runtime accepts a Module Protocol v1 health request");
-        }
-        ObjectNode response = envelope("%s:result".formatted(envelope.path("messageId").asText()));
-        response.putObject("payload").put("status", "ok");
-        return response;
+    /** The message the host waits for before it sends the first command. */
+    public static ObjectNode ready() {
+        ObjectNode ready = envelope("ready", "health", "ready");
+        ready.putObject("payload").put("status", "ready");
+        return ready;
     }
 
-    /** The request a host sends to check that the module is ready. */
+    /** Answers one Module Protocol v1 request envelope. */
+    public static ObjectNode handle(JsonNode request) {
+        if (request.path("protocolVersion").asInt() != 1
+                || !MODULE_ID.equals(request.path("moduleId").asText())) {
+            throw new IllegalArgumentException(
+                    "runtime accepts Module Protocol v1 envelopes for " + MODULE_ID);
+        }
+        String messageId = request.path("messageId").asText();
+        String kind = request.path("kind").asText();
+        switch (kind) {
+            case "health" -> {
+                ObjectNode response =
+                        envelope(messageId + ":health", "health", MODULE_ID + ".health");
+                response.putObject("payload").put("status", "ok");
+                return response;
+            }
+            case "command" -> {
+                // The contract declares no commands yet. Every command gets an error
+                // that reuses its messageId and organization/device context.
+                ObjectNode response =
+                        envelope(messageId, "error", MODULE_ID + ".unknown-command");
+                for (String member : new String[] {"organizationId", "deviceId"}) {
+                    if (request.hasNonNull(member)) {
+                        response.set(member, request.get(member));
+                    }
+                }
+                response.putObject("payload").set("command", request.path("name"));
+                return response;
+            }
+            default -> throw new IllegalArgumentException(
+                    "runtime does not accept " + kind + " messages");
+        }
+    }
+
+    /** A health request, used by {@code --self-test} and {@code --health}. */
     public static ObjectNode healthRequest() {
-        ObjectNode request = envelope("health-check");
+        ObjectNode request = envelope("health-check", "health", MODULE_ID + ".health");
         request.putObject("payload");
         return request;
     }
 
-    private static ObjectNode envelope(String messageId) {
+    private static ObjectNode envelope(String messageId, String kind, String name) {
         ObjectNode envelope = JSON.createObjectNode();
         envelope.put("protocolVersion", 1);
         envelope.put("messageId", messageId);
-        envelope.put("moduleId", {{pascal_id}}Service.MODULE_ID);
-        envelope.putNull("organizationId");
-        envelope.put("kind", "health");
-        envelope.put("name", {{pascal_id}}Service.MODULE_ID + ".health");
+        envelope.put("moduleId", MODULE_ID);
+        envelope.put("kind", kind);
+        envelope.put("name", name);
         envelope.put("timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
-        envelope.putNull("idempotencyKey");
         return envelope;
     }
 }

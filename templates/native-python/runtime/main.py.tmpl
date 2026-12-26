@@ -10,7 +10,7 @@ from pathlib import Path
 # The module root holds the `services`, `adapters` and `contracts` packages.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from runtime.protocol import handle_envelope, health_request  # noqa: E402
+from runtime.protocol import handle_envelope, health_request, ready_message  # noqa: E402
 from services.{{snake_id}}_service import MODULE_ID  # noqa: E402
 
 
@@ -23,6 +23,9 @@ def main(arguments: list[str]) -> int:
         print(json.dumps(response))
         return 0
 
+    # `--stdio`: announce readiness, then answer one frame per input line.
+    sys.stdout.write(json.dumps(ready_message()) + "\n")
+    sys.stdout.flush()
     for line in sys.stdin:
         if not line.strip():
             continue

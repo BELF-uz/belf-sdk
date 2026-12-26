@@ -1,14 +1,21 @@
 //! Native modules in every scaffolded language complete the whole CLI
-//! workflow, and their packaged runtime answers Module Protocol v1 requests.
-//! A language whose toolchain is not installed is skipped with a notice.
+//! workflow, and their installed package runs under `belf-module-host`, the
+//! same path the BELF Client uses. A language whose toolchain is not
+//! installed is skipped with a notice.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command as ProcessCommand, Stdio};
+use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use assert_cmd::Command;
+use belf_module_host::{
+    HostLimits, InstalledModule, ModuleProcess, RuntimeCompatibility, RuntimeDescriptor,
+    RuntimeModule, SessionScope, ShutdownOutcome,
+};
+use belf_module_protocol::{MessageKind, ProtocolEnvelope};
 use zip::ZipArchive;
 
 static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
@@ -34,16 +41,14 @@ impl Drop for TestDirectory {
     }
 }
 
-/// How a language's packaged runtime is started.
+/// The packaged runtime entrypoint. The host picks the launcher (none for an
+/// executable, `python3` or `java -jar` otherwise) from its extension.
 struct Runtime {
     entrypoint: &'static str,
-    /// The interpreter that runs the entrypoint, or `None` for an executable.
-    launcher: Option<(&'static str, &'static [&'static str])>,
 }
 
 const EXECUTABLE: Runtime = Runtime {
     entrypoint: "bin/billing-sync",
-    launcher: None,
 };
 
 #[test]
@@ -69,7 +74,6 @@ fn python_native_module_completes_the_cli_workflow() {
         write_python_layer_tests,
         Runtime {
             entrypoint: "runtime/main.py",
-            launcher: Some(("python3", &[])),
         },
     );
 }
@@ -84,7 +88,6 @@ fn java_native_module_completes_the_cli_workflow() {
         write_java_layer_tests,
         Runtime {
             entrypoint: "bin/billing-sync.jar",
-            launcher: Some(("java", &["-jar"])),
         },
     );
 }
@@ -99,7 +102,6 @@ fn kotlin_native_module_completes_the_cli_workflow() {
         write_kotlin_layer_tests,
         Runtime {
             entrypoint: "bin/billing-sync.jar",
-            launcher: Some(("java", &["-jar"])),
         },
     );
 }
@@ -154,42 +156,72 @@ fn native_workflow(language: &str, write_layer_tests: fn(&Path), runtime: Runtim
             packages.to_str().unwrap(),
         ],
     );
-    let extracted = temp.0.join("extracted");
+    let modules = temp.0.join("installed");
+    let version_root = modules.join("billing-sync/versions/0.1.0");
     extract(
         &packages.join("billing-sync-0.1.0.belf.zip"),
-        &extracted,
+        &version_root,
         runtime.entrypoint,
     );
+    fs::write(
+        modules.join("billing-sync/current.json"),
+        br#"{"moduleId":"billing-sync","version":"0.1.0"}"#,
+    )
+    .unwrap();
+    exercise_installed(&modules, language, runtime.entrypoint);
+}
 
-    let mut command = match runtime.launcher {
-        Some((launcher, arguments)) => {
-            let mut command = ProcessCommand::new(launcher);
-            command.args(arguments).arg(runtime.entrypoint);
-            command
-        }
-        None => ProcessCommand::new(extracted.join(runtime.entrypoint)),
+/// Starts the installed package through the native host, sends one command
+/// the contract does not declare, and checks the correlated error.
+fn exercise_installed(modules: &Path, language: &str, entrypoint: &str) {
+    let descriptor = RuntimeModule {
+        id: "billing-sync".to_owned(),
+        version: "0.1.0".to_owned(),
+        directory: "billing-sync".to_owned(),
+        manifest: PathBuf::from("belf.module.yaml"),
+        contract: PathBuf::from("contracts/module.contract.json"),
+        compatibility: RuntimeCompatibility {
+            core: ">=1.0.0".to_owned(),
+            protocol: 1,
+        },
+        runtime: RuntimeDescriptor {
+            kind: "native".to_owned(),
+            language: language.to_owned(),
+            entrypoint: PathBuf::from(entrypoint),
+        },
+        client_requirements: None,
     };
-    let mut runtime = command
-        .current_dir(&extracted)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    runtime
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(
-            br#"{"protocolVersion":1,"messageId":"host-1","moduleId":"billing-sync","organizationId":null,"kind":"health","name":"billing-sync.health","timestamp":"2026-12-22T09:30:00+05:00","idempotencyKey":null,"payload":{}}
-"#,
-        )
-        .unwrap();
-    let output = runtime.wait_with_output().unwrap();
-    assert!(output.status.success());
-    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(response["messageId"], "host-1:result");
-    assert_eq!(response["moduleId"], "billing-sync");
-    assert_eq!(response["payload"]["status"], "ok");
+    let installed = InstalledModule::resolve(modules, &descriptor).unwrap();
+    let limits = HostLimits {
+        startup_timeout: Duration::from_secs(30),
+        command_timeout: Duration::from_secs(10),
+        ..HostLimits::default()
+    };
+    let scope = SessionScope::new("org_billing", Some("device_billing".to_owned()));
+    let mut process = ModuleProcess::spawn(installed, scope, limits)
+        .unwrap_or_else(|error| panic!("{language} module did not become ready: {error}"));
+
+    let response = process
+        .invoke(ProtocolEnvelope {
+            protocol_version: 1,
+            message_id: "host-1".to_owned(),
+            module_id: "billing-sync".to_owned(),
+            organization_id: Some("org_billing".to_owned()),
+            device_id: Some("device_billing".to_owned()),
+            kind: MessageKind::Command,
+            name: "billing-sync.missing".to_owned(),
+            timestamp: "2026-12-22T09:30:00+05:00".to_owned(),
+            idempotency_key: Some("idem_host_1".to_owned()),
+            payload: serde_json::json!({}),
+        })
+        .unwrap_or_else(|error| panic!("{language} module did not answer: {error}"));
+
+    assert_eq!(response.kind, MessageKind::Error);
+    assert_eq!(response.message_id, "host-1");
+    assert_eq!(response.name, "billing-sync.unknown-command");
+    assert_eq!(response.organization_id.as_deref(), Some("org_billing"));
+    assert_eq!(response.device_id.as_deref(), Some("device_billing"));
+    assert_eq!(process.shutdown().unwrap(), ShutdownOutcome::Graceful);
 }
 
 /// Extracts a package and checks that only the declared runtime entrypoint is

@@ -3,6 +3,7 @@ package uz.belf.modules.{{flat_id}}.tests.integration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import uz.belf.modules.{{flat_id}}.runtime.Protocol
@@ -10,16 +11,53 @@ import uz.belf.modules.{{flat_id}}.services.{{pascal_id}}Service
 
 class RuntimeTest {
     @Test
+    fun announcesReadinessWithoutNullMembers() {
+        val ready = Protocol.ready()
+        assertEquals("health", Protocol.text(ready, "kind"))
+        assertEquals("ready", Protocol.text(ready, "name"))
+        assertEquals("ready", Protocol.status(ready))
+        for (member in listOf("organizationId", "deviceId", "idempotencyKey")) {
+            assertFalse(member in ready, "$member must be omitted")
+        }
+    }
+
+    @Test
     fun answersHealthRequests() {
         val response = Protocol.handle(Protocol.healthRequest())
         assertEquals({{pascal_id}}Service.MODULE_ID, Protocol.text(response, "moduleId"))
-        assertEquals("health-check:result", Protocol.text(response, "messageId"))
+        assertEquals("health-check:health", Protocol.text(response, "messageId"))
         assertEquals("ok", Protocol.status(response))
     }
 
     @Test
-    fun rejectsRequestsItDoesNotHandle() {
-        val request = JsonObject(Protocol.healthRequest() + ("kind" to JsonPrimitive("command")))
+    fun answersAnUndeclaredCommandWithACorrelatedError() {
+        val request = JsonObject(
+            Protocol.healthRequest() + mapOf(
+                "kind" to JsonPrimitive("command"),
+                "name" to JsonPrimitive("${{{pascal_id}}Service.MODULE_ID}.missing"),
+                "organizationId" to JsonPrimitive("org-1"),
+                "deviceId" to JsonPrimitive("device-1"),
+                "idempotencyKey" to JsonPrimitive("idem-1"),
+            ),
+        )
+
+        val response = Protocol.handle(request)
+
+        assertEquals("error", Protocol.text(response, "kind"))
+        assertEquals("health-check", Protocol.text(response, "messageId"))
+        assertEquals(
+            "${{{pascal_id}}Service.MODULE_ID}.unknown-command",
+            Protocol.text(response, "name"),
+        )
+        assertEquals("org-1", Protocol.text(response, "organizationId"))
+        assertEquals("device-1", Protocol.text(response, "deviceId"))
+    }
+
+    @Test
+    fun rejectsEnvelopesForAnotherModule() {
+        val request = JsonObject(
+            Protocol.healthRequest() + ("moduleId" to JsonPrimitive("another-module")),
+        )
         assertFailsWith<IllegalArgumentException> { Protocol.handle(request) }
     }
 
