@@ -369,3 +369,43 @@ fn set_test_commands(root: &Path, commands: &[&str]) {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
+
+#[test]
+fn packaging_keeps_an_entrypoint_inside_otherwise_skipped_directories() {
+    let temp = TestDirectory::new("nested-entrypoint");
+    let root = temp.strict_module();
+    let manifest_path = root.join("belf.module.yaml");
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains("entrypoint: runtime/index.js"));
+    fs::write(
+        &manifest_path,
+        manifest.replace(
+            "entrypoint: runtime/index.js",
+            "entrypoint: artifacts/dist/bin/index.js",
+        ),
+    )
+    .unwrap();
+    let output = root.join("artifacts/dist/bin");
+    fs::create_dir_all(&output).unwrap();
+    fs::copy(root.join("runtime/index.js"), output.join("index.js")).unwrap();
+    fs::write(output.join("helper.js"), "export {};\n").unwrap();
+    fs::write(root.join("artifacts/dist/build.log"), "local").unwrap();
+    fs::create_dir_all(root.join("artifacts/old-rid")).unwrap();
+    fs::write(root.join("artifacts/old-rid/archive.sha256"), "local").unwrap();
+    fs::create_dir_all(root.join("docs/artifacts")).unwrap();
+    fs::write(root.join("docs/artifacts/diagram.md"), "# Diagram\n").unwrap();
+    generate_bindings(&root).unwrap();
+
+    let result = package_module(&root, &temp.0.join("out")).unwrap();
+    let names: Vec<_> = result.files.iter().map(|file| file.path.as_str()).collect();
+
+    assert!(names.contains(&"artifacts/dist/bin/index.js"));
+    assert!(names.contains(&"artifacts/dist/bin/helper.js"));
+    assert!(names.contains(&"docs/artifacts/diagram.md"));
+    assert!(!names.contains(&"artifacts/dist/build.log"));
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with("artifacts/old-rid/"))
+    );
+}

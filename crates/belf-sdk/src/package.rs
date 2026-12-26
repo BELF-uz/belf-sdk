@@ -61,7 +61,19 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     let archive_path = output.join(archive_name);
 
     let mut entries = BTreeMap::new();
-    collect_entries(&root, &root, &archive_path, &mut entries)?;
+    collect_entries(
+        &root,
+        &root,
+        &archive_path,
+        &runtime_entrypoint,
+        false,
+        &mut entries,
+    )?;
+    if !entries.contains_key(&runtime_entrypoint) {
+        return Err(PackageError::MissingRuntimeArtifact {
+            path: runtime_entrypoint,
+        });
+    }
     reject_normalized_collisions(&entries)?;
     if entries
         .keys()
@@ -148,10 +160,21 @@ fn invalid_module(diagnostics: ValidationReport) -> PackageError {
     }
 }
 
+/// Collects package files beneath `current`.
+///
+/// Build and tool directories are skipped: version control, dependency and
+/// compiler caches, nested .NET `bin/` output, and the root `artifacts/`
+/// folder. A skipped directory that contains the runtime entrypoint is still
+/// entered, but only along the path to the entrypoint, and the entrypoint's
+/// own directory is collected in full. A layout such as `dist/bin/server`
+/// therefore keeps its executable and the files beside it, without pulling in
+/// the rest of a build cache.
 fn collect_entries(
     root: &Path,
     current: &Path,
     archive_path: &Path,
+    runtime_entrypoint: &str,
+    toward_entrypoint_only: bool,
     entries: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), PackageError> {
     let mut directory_entries = fs::read_dir(current)
@@ -176,17 +199,35 @@ fn collect_entries(
         if file_type.is_dir() {
             let directory_name = entry.file_name();
             let directory_name = directory_name.to_string_lossy();
-            let nested_dotnet_output = directory_name == "bin" && current != root;
-            if nested_dotnet_output
+            let at_root = current == root;
+            let holds_entrypoint = runtime_entrypoint
+                .strip_prefix(display.as_str())
+                .is_some_and(|rest| rest.starts_with('/'));
+            let excluded = (directory_name == "bin" && !at_root)
+                || (directory_name == "artifacts" && at_root)
                 || matches!(
                     directory_name.as_ref(),
-                    ".git" | ".superpowers" | "artifacts" | "target" | "node_modules" | "obj"
-                )
-            {
+                    ".git" | ".superpowers" | "target" | "node_modules" | "obj"
+                );
+            if !holds_entrypoint && (excluded || toward_entrypoint_only) {
                 continue;
             }
-            collect_entries(root, &path, archive_path, entries)?;
+            let entrypoint_directory = Path::new(runtime_entrypoint)
+                .parent()
+                .is_some_and(|parent| parent == Path::new(&display));
+            let toward_only = (toward_entrypoint_only || excluded) && !entrypoint_directory;
+            collect_entries(
+                root,
+                &path,
+                archive_path,
+                runtime_entrypoint,
+                toward_only,
+                entries,
+            )?;
         } else if file_type.is_file() {
+            if toward_entrypoint_only {
+                continue;
+            }
             if path == archive_path
                 || display.ends_with(".belf.zip")
                 || display.contains(".belf-package-tmp-")
