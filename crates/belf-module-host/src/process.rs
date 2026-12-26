@@ -1,7 +1,9 @@
 use std::collections::{HashSet, VecDeque};
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{BufReader, Read};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -9,6 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use belf_module_protocol::{FrameError, FrameReader, MessageKind, ProtocolEnvelope, write_frame};
+use serde_json::Value;
 
 use crate::{InstalledModule, ModuleHostError, TimeoutPhase};
 
@@ -83,6 +86,90 @@ impl HostLimits {
             }
         }
         Ok(())
+    }
+}
+
+/// Host environment variables a module process inherits by default.
+///
+/// The module starts from an empty environment, so host credentials and
+/// session tokens held in environment variables never reach module code. The
+/// list keeps what language runtimes need to start: the executable search
+/// path, home and temporary directories, locale, time zone, Windows system
+/// directories, and the .NET and Java installation roots.
+pub const DEFAULT_INHERITED_ENVIRONMENT: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "PATHEXT",
+    "ComSpec",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "ProgramData",
+    "ProgramFiles",
+    "DOTNET_ROOT",
+    "JAVA_HOME",
+];
+
+/// Organization and device a module session acts for.
+///
+/// Every command passed to [`ModuleProcess::invoke`] must carry exactly this
+/// context, and every event the module emits must belong to this organization
+/// and, when it names a device, to this device.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionScope {
+    pub organization_id: String,
+    pub device_id: Option<String>,
+}
+
+impl SessionScope {
+    pub fn new(organization_id: impl Into<String>, device_id: Option<String>) -> Self {
+        Self {
+            organization_id: organization_id.into(),
+            device_id,
+        }
+    }
+}
+
+/// How the host starts a module process.
+#[derive(Clone, Debug)]
+pub struct LaunchOptions {
+    pub limits: HostLimits,
+    /// Names of host environment variables copied into the module process.
+    /// Every other variable is removed.
+    pub inherited_environment: Vec<String>,
+    /// Variables set for the module after the inherited ones.
+    pub environment: Vec<(String, String)>,
+}
+
+impl Default for LaunchOptions {
+    fn default() -> Self {
+        Self {
+            limits: HostLimits::default(),
+            inherited_environment: DEFAULT_INHERITED_ENVIRONMENT
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            environment: Vec::new(),
+        }
+    }
+}
+
+impl From<HostLimits> for LaunchOptions {
+    fn from(limits: HostLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
     }
 }
 
@@ -209,9 +296,11 @@ impl RecentIds {
 
 pub struct ModuleProcess {
     installed: InstalledModule,
+    scope: SessionScope,
     limits: HostLimits,
     child: Child,
-    process_id: u32,
+    tree: ProcessTree,
+    exit_status: Option<ExitStatus>,
     writer: Option<SyncSender<WriterRequest>>,
     incoming: Receiver<ReaderMessage>,
     incoming_overflow: Arc<AtomicBool>,
@@ -239,23 +328,24 @@ impl fmt::Debug for ModuleProcess {
 }
 
 impl ModuleProcess {
-    pub fn spawn(installed: InstalledModule, limits: HostLimits) -> Result<Self, ModuleHostError> {
+    pub fn spawn(
+        installed: InstalledModule,
+        scope: SessionScope,
+        options: impl Into<LaunchOptions>,
+    ) -> Result<Self, ModuleHostError> {
+        let options = options.into();
+        let limits = options.limits.clone();
         limits.validate()?;
         let installed = installed.revalidate_for_launch()?;
-        let mut command = Command::new(installed.executable());
-        configure_process_group(&mut command);
-        let mut child = command
-            .arg("--stdio")
-            .current_dir(installed.version_root())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| ModuleHostError::Spawn {
-                path: installed.executable().to_path_buf(),
-                source,
-            })?;
-        let process_id = child.id();
+        let mut child = launch(&installed, &options)?;
+        let tree = match ProcessTree::attach(&child) {
+            Ok(tree) => tree,
+            Err(source) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ModuleHostError::ProcessIo(source));
+            }
+        };
         let stdin = child
             .stdin
             .take()
@@ -326,9 +416,11 @@ impl ModuleProcess {
         let tracked = limits.max_tracked_ids;
         let mut process = Self {
             installed,
+            scope,
             limits,
             child,
-            process_id,
+            tree,
+            exit_status: None,
             writer: Some(writer_sender),
             incoming,
             incoming_overflow,
@@ -383,6 +475,7 @@ impl ModuleProcess {
         if let Err(violations) = command.validate() {
             return Err(ModuleHostError::InvalidEnvelope(violations));
         }
+        self.validate_command_scope(&command)?;
         if self.completed.contains(&command.message_id) {
             return Err(ModuleHostError::MessageIdReused(command.message_id));
         }
@@ -488,8 +581,6 @@ impl ModuleProcess {
         let graceful = self.wait_for_exit_until(graceful_deadline)?.is_some();
         if !graceful {
             self.kill_process_tree();
-        } else {
-            self.kill_descendants();
         }
         let cleanup_deadline = checked_deadline(self.limits.shutdown_timeout)?;
         let _ = self.wait_for_exit_until(cleanup_deadline);
@@ -512,6 +603,12 @@ impl ModuleProcess {
                 self.validate_module(&envelope)?;
                 if envelope.kind != MessageKind::Health || envelope.name != "ready" {
                     return Err(ModuleHostError::UnexpectedHandshake(envelope.name));
+                }
+                if !reports_healthy(&envelope) {
+                    return Err(ModuleHostError::UnexpectedHandshake(format!(
+                        "ready with status {}",
+                        envelope.payload.get("status").unwrap_or(&Value::Null)
+                    )));
                 }
                 self.update_health(envelope);
                 Ok(())
@@ -574,11 +671,17 @@ impl ModuleProcess {
         }
     }
 
+    /// Reads every frame that arrived while no command was pending, so an
+    /// orphan or duplicate response is rejected before the next command is
+    /// written. Events move to the event queue, which has its own bound. The
+    /// drain stops after the channel capacity plus the event queue capacity:
+    /// a module that keeps producing frames faster than that is flooding.
     fn drain_idle_before_command(&mut self) -> Result<(), ModuleHostError> {
         if self.incoming_overflow.swap(false, Ordering::AcqRel) {
             return Err(ModuleHostError::QueueOverflow);
         }
-        for _ in 0..self.limits.max_frames_per_poll {
+        let budget = self.limits.max_pending_frames + self.limits.max_queued_events;
+        for _ in 0..budget {
             match self.incoming.try_recv() {
                 Ok(message) => self.handle_idle_message(message)?,
                 Err(TryRecvError::Empty) => return Ok(()),
@@ -588,10 +691,7 @@ impl ModuleProcess {
         match self.incoming.try_recv() {
             Err(TryRecvError::Empty) => Ok(()),
             Err(TryRecvError::Disconnected) => Err(self.handle_eof()),
-            Ok(message) => {
-                self.handle_idle_message(message)?;
-                Err(ModuleHostError::QueueOverflow)
-            }
+            Ok(_) => Err(ModuleHostError::QueueOverflow),
         }
     }
 
@@ -621,7 +721,9 @@ impl ModuleProcess {
                         actual: envelope.message_id,
                     });
                 }
-                if envelope.name != pending.name {
+                // A result names the command it answers. An error carries its
+                // own module-namespaced error name, which `validate()` checks.
+                if envelope.kind == MessageKind::Result && envelope.name != pending.name {
                     return Err(ModuleHostError::UnexpectedResponseName {
                         expected: pending.name.clone(),
                         actual: envelope.name,
@@ -673,6 +775,7 @@ impl ModuleProcess {
     }
 
     fn accept_event(&mut self, envelope: ProtocolEnvelope) -> Result<(), ModuleHostError> {
+        self.validate_event_scope(&envelope)?;
         let idempotency_key = envelope
             .idempotency_key
             .as_deref()
@@ -703,16 +806,65 @@ impl ModuleProcess {
         }
     }
 
-    fn update_health(&mut self, envelope: ProtocolEnvelope) {
-        if matches!(
-            self.health.state,
-            HealthState::Starting | HealthState::Ready
-        ) {
-            self.health = ModuleHealth {
-                state: HealthState::Ready,
-                last_message: Some(envelope),
-            };
+    fn validate_command_scope(&self, command: &ProtocolEnvelope) -> Result<(), ModuleHostError> {
+        if command.organization_id.as_deref() != Some(self.scope.organization_id.as_str()) {
+            return Err(ModuleHostError::OutOfScope {
+                message_id: command.message_id.clone(),
+                field: "organizationId",
+                expected: Some(self.scope.organization_id.clone()),
+                actual: command.organization_id.clone(),
+            });
         }
+        if command.device_id != self.scope.device_id {
+            return Err(ModuleHostError::OutOfScope {
+                message_id: command.message_id.clone(),
+                field: "deviceId",
+                expected: self.scope.device_id.clone(),
+                actual: command.device_id.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// An event belongs to the session organization. It may omit the device
+    /// for organization-wide changes, but it never names another device.
+    fn validate_event_scope(&self, event: &ProtocolEnvelope) -> Result<(), ModuleHostError> {
+        if event.organization_id.as_deref() != Some(self.scope.organization_id.as_str()) {
+            return Err(ModuleHostError::OutOfScope {
+                message_id: event.message_id.clone(),
+                field: "organizationId",
+                expected: Some(self.scope.organization_id.clone()),
+                actual: event.organization_id.clone(),
+            });
+        }
+        if event.device_id.is_some() && event.device_id != self.scope.device_id {
+            return Err(ModuleHostError::OutOfScope {
+                message_id: event.message_id.clone(),
+                field: "deviceId",
+                expected: self.scope.device_id.clone(),
+                actual: event.device_id.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A health report moves a live session between `Ready` and `Unhealthy`.
+    /// Only `status: "ready"` or `status: "ok"` counts as healthy; any other
+    /// status, such as `degraded` or `failing`, stops command dispatch until
+    /// the module reports a healthy status again.
+    fn update_health(&mut self, envelope: ProtocolEnvelope) {
+        if self.cleaned {
+            return;
+        }
+        let state = if reports_healthy(&envelope) {
+            HealthState::Ready
+        } else {
+            HealthState::Unhealthy
+        };
+        self.health = ModuleHealth {
+            state,
+            last_message: Some(envelope),
+        };
     }
 
     fn reader_message_error(&mut self, message: ReaderMessage) -> ModuleHostError {
@@ -735,11 +887,9 @@ impl ModuleProcess {
             .wait_for_exit_until(observation_deadline)
             .ok()
             .flatten();
-        let code = status.as_ref().and_then(std::process::ExitStatus::code);
+        let code = status.as_ref().and_then(ExitStatus::code);
         if status.is_none() {
             self.kill_process_tree();
-        } else {
-            self.kill_descendants();
         }
         self.close_writer();
         let cleanup_wait = self.limits.shutdown_timeout.min(Duration::from_secs(1));
@@ -783,12 +933,22 @@ impl ModuleProcess {
         }
     }
 
+    /// Waits for the module process to exit. Once it has exited, the rest of
+    /// its process tree is stopped before the exit status is collected: on
+    /// Unix the unreaped leader keeps its process-group ID reserved, so the
+    /// group signal cannot reach an unrelated process that reused the ID.
     fn wait_for_exit_until(
         &mut self,
         deadline: Instant,
-    ) -> Result<Option<std::process::ExitStatus>, std::io::Error> {
+    ) -> Result<Option<ExitStatus>, std::io::Error> {
+        if let Some(status) = self.exit_status {
+            return Ok(Some(status));
+        }
         loop {
-            if let Some(status) = self.child.try_wait()? {
+            if has_exited(&mut self.child)? {
+                self.tree.terminate();
+                let status = self.child.wait()?;
+                self.exit_status = Some(status);
                 return Ok(Some(status));
             }
             if Instant::now() >= deadline {
@@ -799,12 +959,12 @@ impl ModuleProcess {
     }
 
     fn kill_process_tree(&mut self) {
-        terminate_process_group(self.process_id);
+        if self.exit_status.is_some() {
+            // The tree was stopped before the leader was reaped.
+            return;
+        }
+        self.tree.terminate();
         let _ = self.child.kill();
-    }
-
-    fn kill_descendants(&self) {
-        terminate_process_group(self.process_id);
     }
 
     fn finish_workers(&mut self, deadline: Instant) {
@@ -858,6 +1018,123 @@ fn remaining_until(
         .ok_or(ModuleHostError::Timeout { phase, timeout })
 }
 
+/// Starts the module with the launcher its entrypoint needs, a cleared
+/// environment, and private piped standard streams.
+fn launch(installed: &InstalledModule, options: &LaunchOptions) -> Result<Child, ModuleHostError> {
+    let candidates = launch_candidates(installed.executable(), cfg!(windows));
+    let last = candidates.len() - 1;
+    for (index, (program, arguments)) in candidates.into_iter().enumerate() {
+        let mut command = Command::new(&program);
+        configure_process_group(&mut command);
+        command
+            .args(&arguments)
+            .arg("--stdio")
+            .current_dir(installed.version_root())
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for name in &options.inherited_environment {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        command.envs(
+            options
+                .environment
+                .iter()
+                .map(|(name, value)| (name, value)),
+        );
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound && index < last => {}
+            Err(source) => {
+                return Err(ModuleHostError::Spawn {
+                    path: program.into(),
+                    source,
+                });
+            }
+        }
+    }
+    unreachable!("every launch candidate list ends with a returning attempt")
+}
+
+/// Programs that can start an entrypoint, in order of preference. A later
+/// candidate is tried only when the earlier program is not installed.
+///
+/// Compiled executables start directly. Framework-dependent .NET assemblies,
+/// Java archives, Python scripts, and JavaScript files start through their
+/// runtime. Only the entrypoint file is hash-checked; the runtime itself is
+/// whatever the endpoint has installed on `PATH`.
+fn launch_candidates(entrypoint: &Path, windows: bool) -> Vec<(OsString, Vec<OsString>)> {
+    let path = entrypoint.as_os_str().to_os_string();
+    let extension = entrypoint
+        .extension()
+        .and_then(OsStr::to_str)
+        .map(str::to_ascii_lowercase);
+    let through = |program: &str, flags: &[&str]| {
+        let mut arguments: Vec<OsString> = flags.iter().map(OsString::from).collect();
+        arguments.push(path.clone());
+        (OsString::from(program), arguments)
+    };
+    match extension.as_deref() {
+        Some("dll") => vec![through("dotnet", &[])],
+        Some("jar") => vec![through("java", &["-jar"])],
+        Some("py") if windows => vec![
+            through("py", &["-3"]),
+            through("python", &[]),
+            through("python3", &[]),
+        ],
+        Some("py") => vec![through("python3", &[]), through("python", &[])],
+        Some("js" | "mjs" | "cjs") => vec![through("node", &[])],
+        _ => vec![(path.clone(), Vec::new())],
+    }
+}
+
+fn reports_healthy(envelope: &ProtocolEnvelope) -> bool {
+    matches!(
+        envelope.payload.get("status").and_then(Value::as_str),
+        Some("ready" | "ok")
+    )
+}
+
+/// Reports whether the child has exited without collecting its exit status.
+#[cfg(unix)]
+fn has_exited(child: &mut Child) -> std::io::Result<bool> {
+    let process_id: libc::id_t = child.id();
+    loop {
+        // SAFETY: `siginfo_t` is plain data, and an all-zero value is how
+        // POSIX asks callers to detect "no child changed state" under WNOHANG.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid, writable `siginfo_t`; WNOWAIT leaves the
+        // child waitable so `Child::wait` collects the status afterwards.
+        let result = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                process_id,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if result == 0 {
+            // SAFETY: waitid filled `info` for a child-state report or left it
+            // zeroed; reading `si_pid` is valid in both cases.
+            return Ok(unsafe { info.si_pid() } != 0);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+/// Windows keeps the process ID reserved while `Child` holds its handle, so
+/// collecting the status here cannot let another process take the ID.
+#[cfg(not(unix))]
+fn has_exited(child: &mut Child) -> std::io::Result<bool> {
+    Ok(child.try_wait()?.is_some())
+}
+
 #[cfg(unix)]
 fn configure_process_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;
@@ -874,26 +1151,196 @@ fn configure_process_group(command: &mut Command) {
 #[cfg(not(any(unix, windows)))]
 fn configure_process_group(_command: &mut Command) {}
 
+/// The module process and every descendant it starts.
+///
+/// On Unix this is the process group the module leads. Callers stop the group
+/// only while the leader is unreaped, which keeps the group ID from being
+/// reused.
 #[cfg(unix)]
-fn terminate_process_group(process_id: u32) {
-    if let Ok(process_group) = i32::try_from(process_id) {
-        // SAFETY: the child was created as leader of this process group. A
-        // negative PID addresses only that group, never the host process.
+struct ProcessTree {
+    group: Option<libc::pid_t>,
+}
+
+#[cfg(unix)]
+impl ProcessTree {
+    fn attach(child: &Child) -> std::io::Result<Self> {
+        Ok(Self {
+            group: libc::pid_t::try_from(child.id()).ok(),
+        })
+    }
+
+    fn terminate(&self) {
+        if let Some(group) = self.group {
+            // SAFETY: the child was created as leader of this process group
+            // and is not reaped yet. A negative PID addresses only that group,
+            // never the host process.
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// The module process and every descendant it starts, held in a Job Object.
+///
+/// Processes the module starts join the job automatically. Closing the job
+/// handle kills whatever is still running, so a descendant that inherited the
+/// protocol pipes cannot outlive the session.
+#[cfg(windows)]
+struct ProcessTree {
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+// SAFETY: a Job Object handle is a kernel handle that any thread may use; this
+// type only terminates and closes it.
+#[cfg(windows)]
+unsafe impl Send for ProcessTree {}
+
+#[cfg(windows)]
+impl ProcessTree {
+    fn attach(child: &Child) -> std::io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+
+        // SAFETY: null attributes and name create an unnamed job with the
+        // default security descriptor.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let tree = Self { job };
+        // SAFETY: the structure is plain data; zero is "no limit" for every
+        // field except the flag set below.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `limits` is a valid structure of the declared class and size.
+        let configured = unsafe {
+            SetInformationJobObject(
+                tree.job,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast(),
+                u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                    .expect("job limit structure size fits in u32"),
+            )
+        };
+        if configured == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: both handles are open; the child handle stays owned by
+        // `Child`.
+        let assigned = unsafe { AssignProcessToJobObject(tree.job, child.as_raw_handle().cast()) };
+        if assigned == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(tree)
+    }
+
+    fn terminate(&self) {
+        // SAFETY: the job handle is open until `drop`.
         unsafe {
-            libc::kill(-process_group, libc::SIGKILL);
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job, 1);
         }
     }
 }
 
 #[cfg(windows)]
-fn terminate_process_group(process_id: u32) {
-    let _ = Command::new("taskkill")
-        .args(["/PID", &process_id.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        // SAFETY: the handle was created by `attach` and is closed only here.
+        // KILL_ON_JOB_CLOSE stops anything still running in the job.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.job);
+        }
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
-fn terminate_process_group(_process_id: u32) {}
+struct ProcessTree;
+
+#[cfg(not(any(unix, windows)))]
+impl ProcessTree {
+    fn attach(_child: &Child) -> std::io::Result<Self> {
+        Ok(Self)
+    }
+
+    fn terminate(&self) {}
+}
+
+#[cfg(test)]
+mod launcher_tests {
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    use super::launch_candidates;
+
+    fn programs(entrypoint: &str, windows: bool) -> Vec<(String, Vec<String>)> {
+        launch_candidates(Path::new(entrypoint), windows)
+            .into_iter()
+            .map(|(program, arguments)| {
+                (
+                    program.to_string_lossy().into_owned(),
+                    arguments
+                        .iter()
+                        .map(|argument: &OsString| argument.to_string_lossy().into_owned())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn compiled_executables_start_directly() {
+        assert_eq!(
+            programs("/m/bin/employee-monitoring", false),
+            [("/m/bin/employee-monitoring".to_owned(), vec![])]
+        );
+        assert_eq!(
+            programs("C:/m/bin/employee-monitoring.exe", true),
+            [("C:/m/bin/employee-monitoring.exe".to_owned(), vec![])]
+        );
+    }
+
+    #[test]
+    fn runtime_entrypoints_start_through_their_runtime() {
+        assert_eq!(
+            programs("/m/bin/Belf.Calendar.Module.dll", false),
+            [(
+                "dotnet".to_owned(),
+                vec!["/m/bin/Belf.Calendar.Module.dll".to_owned()]
+            )]
+        );
+        assert_eq!(
+            programs("/m/bin/calendar.jar", false),
+            [(
+                "java".to_owned(),
+                vec!["-jar".to_owned(), "/m/bin/calendar.jar".to_owned()]
+            )]
+        );
+        assert_eq!(
+            programs("/m/runtime/index.js", false),
+            [("node".to_owned(), vec!["/m/runtime/index.js".to_owned()])]
+        );
+    }
+
+    #[test]
+    fn python_falls_back_across_platform_launchers() {
+        let unix: Vec<_> = programs("/m/runtime/main.py", false)
+            .into_iter()
+            .map(|(program, _)| program)
+            .collect();
+        assert_eq!(unix, ["python3", "python"]);
+        let windows = programs("C:/m/runtime/main.py", true);
+        assert_eq!(
+            windows[0],
+            (
+                "py".to_owned(),
+                vec!["-3".to_owned(), "C:/m/runtime/main.py".to_owned()]
+            )
+        );
+        assert_eq!(windows.len(), 3);
+    }
+}

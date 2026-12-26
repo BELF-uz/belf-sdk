@@ -164,10 +164,24 @@ pub enum UnavailableReason {
         requirement: String,
         actual: Version,
     },
+    IncompatibleClient {
+        requirement: String,
+        actual: Version,
+    },
 }
 
 impl RuntimeRegistry {
-    pub fn load(path: &Path, core_version: &Version) -> Result<Self, RegistryError> {
+    /// Loads the native projection of a generated registry.
+    ///
+    /// `core_version` is checked against each module's `compatibility.core`
+    /// and `client_version` against its `clientRequirements.version`. A module
+    /// that does not match either range moves to `unavailable` instead of
+    /// failing the whole registry.
+    pub fn load(
+        path: &Path,
+        core_version: &Version,
+        client_version: &Version,
+    ) -> Result<Self, RegistryError> {
         let bytes = fs::read(path).map_err(|source| RegistryError::Read {
             path: path.to_path_buf(),
             source,
@@ -183,11 +197,15 @@ impl RuntimeRegistry {
         registry
             .modules
             .retain(|module| module.runtime.kind == "native");
-        registry.validate(core_version)?;
+        registry.validate(core_version, client_version)?;
         Ok(registry)
     }
 
-    fn validate(&mut self, core_version: &Version) -> Result<(), RegistryError> {
+    fn validate(
+        &mut self,
+        core_version: &Version,
+        client_version: &Version,
+    ) -> Result<(), RegistryError> {
         if !SUPPORTED_SCHEMAS.contains(&self.schema_version) {
             return Err(RegistryError::UnsupportedSchema(self.schema_version));
         }
@@ -258,10 +276,23 @@ impl RuntimeRegistry {
             } else {
                 let requirement = VersionReq::parse(&module.compatibility.core)
                     .expect("core requirement was validated in the first pass");
-                (!requirement.matches(core_version)).then(|| UnavailableReason::IncompatibleCore {
-                    requirement: module.compatibility.core.clone(),
-                    actual: core_version.clone(),
-                })
+                if requirement.matches(core_version) {
+                    module.client_requirements.as_ref().and_then(|client| {
+                        let requirement = VersionReq::parse(&client.version)
+                            .expect("client requirement was validated in the first pass");
+                        (!requirement.matches(client_version)).then(|| {
+                            UnavailableReason::IncompatibleClient {
+                                requirement: client.version.clone(),
+                                actual: client_version.clone(),
+                            }
+                        })
+                    })
+                } else {
+                    Some(UnavailableReason::IncompatibleCore {
+                        requirement: module.compatibility.core.clone(),
+                        actual: core_version.clone(),
+                    })
+                }
             };
             if let Some(reason) = reason {
                 unavailable.push(UnavailableModule {

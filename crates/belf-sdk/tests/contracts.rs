@@ -263,3 +263,25 @@ fn protocol_contract_validation_rejects_unknown_names_and_invalid_named_payloads
             .has_code("BELF-PROTOCOL-CONTRACT")
     );
 }
+
+#[test]
+fn absent_optional_envelope_fields_are_omitted_and_null_is_rejected() {
+    let mut health = valid_envelope();
+    health.kind = MessageKind::Health;
+    health.name = "ready".to_owned();
+    health.organization_id = None;
+    health.device_id = None;
+    health.idempotency_key = None;
+
+    let encoded = serde_json::to_value(&health).unwrap();
+    for field in ["organizationId", "deviceId", "idempotencyKey"] {
+        assert!(encoded.get(field).is_none(), "{field} must be omitted");
+    }
+    let decoded: belf_module_protocol::ProtocolEnvelope =
+        serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(decoded.organization_id, None);
+
+    let mut with_null = encoded;
+    with_null["deviceId"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<ProtocolEnvelope>(with_null).is_err());
+}

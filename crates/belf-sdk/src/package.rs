@@ -67,7 +67,7 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     let archive_path = output.join(archive_name);
 
     let mut entries = BTreeMap::new();
-    collect_entries(&root, &root, &archive_path, &mut entries)?;
+    collect_entries(&root, &root, &archive_path, &required, false, &mut entries)?;
     reject_normalized_collisions(&entries)?;
     for path in required {
         if !entries.contains_key(&path) {
@@ -165,10 +165,21 @@ fn invalid_module(diagnostics: ValidationReport) -> PackageError {
     }
 }
 
+/// Collects package files beneath `current`.
+///
+/// Build and tool directories are skipped: version control, language build
+/// caches, nested .NET `bin/` output, and the root `artifacts/` folder. A
+/// skipped directory that contains a required profile file (an entrypoint, a
+/// platform executable, or a Dockerfile) is still entered, but only along the
+/// path to that file, and the file's own directory is collected in full. A
+/// layout such as `dist/bin/server` therefore keeps its executable and the
+/// files beside it, without pulling in the rest of a build cache.
 fn collect_entries(
     root: &Path,
     current: &Path,
     archive_path: &Path,
+    required: &BTreeSet<String>,
+    toward_required_only: bool,
     entries: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), PackageError> {
     let mut directory_entries = fs::read_dir(current)
@@ -193,15 +204,29 @@ fn collect_entries(
         if file_type.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            let nested_dotnet_output = name == "bin" && current != root;
-            if nested_dotnet_output
-                || matches!(name.as_ref(), ".git" | ".superpowers" | "artifacts")
-                || languages::is_build_cache_directory(&name)
-            {
+            let at_root = current == root;
+            let holds_required = required.iter().any(|path| {
+                path.strip_prefix(display.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            });
+            let excluded = (name == "bin" && !at_root)
+                || (name == "artifacts" && at_root)
+                || matches!(name.as_ref(), ".git" | ".superpowers")
+                || languages::is_build_cache_directory(&name);
+            if !holds_required && (excluded || toward_required_only) {
                 continue;
             }
-            collect_entries(root, &path, archive_path, entries)?;
+            let required_directory = required.iter().any(|path| {
+                Path::new(path)
+                    .parent()
+                    .is_some_and(|parent| parent == Path::new(&display))
+            });
+            let toward_only = (toward_required_only || excluded) && !required_directory;
+            collect_entries(root, &path, archive_path, required, toward_only, entries)?;
         } else if file_type.is_file() {
+            if toward_required_only {
+                continue;
+            }
             if path == archive_path
                 || display.ends_with(".belf.zip")
                 || display.contains(".belf-package-tmp-")

@@ -139,6 +139,7 @@ measurements justify the tighter coupling.
 For `runtime.kind: native`, the host should:
 
 - resolve the exact packaged executable beneath the active version directory;
+- start it with a minimal, allowlisted environment;
 - reject disabled, mismatched, missing, traversing, or symlinked installations;
 - create private piped stdio and start the executable with `--stdio`;
 - authenticate or bind the channel to the spawned process;
