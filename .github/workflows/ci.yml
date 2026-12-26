@@ -40,6 +40,14 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # The Java and Kotlin module templates compile for Java 21; the
+      # runner's default JDK is older.
+      - name: Install Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Verify formatting
         run: cargo fmt --all -- --check
 
