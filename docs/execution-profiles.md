@@ -80,7 +80,9 @@ A native sidecar declares exactly one of:
   without an entry the module is unavailable rather than failing.
 - `entrypoint`, for a file that runs everywhere under a runtime the host
   provides, such as a JAR, a Python script or a framework-dependent .NET
-  assembly. An extension-neutral entrypoint resolves with `.exe` on Windows.
+  assembly. The host picks `java -jar`, `python3` or `dotnet` from the
+  extension; see [launchers](native-module-runtime.md#launchers). An
+  extension-neutral entrypoint resolves with `.exe` on Windows.
 
 Declare at most one child-process profile using stdio. The native host
 has no selector for competing child processes. System-service profiles
@@ -115,7 +117,7 @@ compare the generated file with a fresh build before updating consumers.
 The following snapshot covers the SDK execution-profile contract. It is
 independent of the future commercial signing and lease conformance vectors.
 
-- SDK commit `fb8aa2cc86b6e795b894e17de0749ac610bff9c8acdc46b958368f92c9de1f50`
+- SDK commit `c307aac6b70dcef2e3d823345a5ab49b07819f3d4ee5fc3afbecf545108b7171`
 - Manifest schema SHA-256 `35570a53d908601efbc99d0f0adaf72e7d16925e5cdc5e23f8e5f50aaf515ece`
 - Example registry SHA-256 `60879cae16099d2e152bcc80be185b0809874d8af775c89c15f7ed6709789664`
 

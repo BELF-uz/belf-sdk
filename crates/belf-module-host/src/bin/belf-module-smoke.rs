@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use belf_module_host::{
-    HostLimits, InstalledModule, ModuleProcess, RuntimeCompatibility, RuntimeDescriptor,
-    RuntimeModule,
+    HostLimits, InstalledModule, LaunchOptions, ModuleProcess, RuntimeCompatibility,
+    RuntimeDescriptor, RuntimeModule, SessionScope,
 };
 use belf_module_protocol::{MessageKind, ProtocolEnvelope};
 
@@ -46,19 +46,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         runtime: RuntimeDescriptor {
             kind: "native".to_owned(),
             language: "smoke".to_owned(),
-            entrypoint: PathBuf::from("bin").join(&module_id),
+            entrypoint: fixture.entrypoint().to_path_buf(),
         },
         client_requirements: None,
     };
     let installed = InstalledModule::resolve(fixture.root(), &descriptor)?;
-    if std::env::var_os("BELF_STORAGE_ROOT").is_none() {
-        // SAFETY: this standalone smoke process has not started the module host
-        // worker threads yet, and the value remains unchanged until exit.
-        unsafe {
-            std::env::set_var("BELF_STORAGE_ROOT", fixture.storage_root());
-        }
-    }
-    let mut process = ModuleProcess::spawn(installed, limits())?;
+    let mut options = LaunchOptions::from(limits());
+    let storage_root =
+        std::env::var_os("BELF_STORAGE_ROOT").map_or_else(|| fixture.storage_root(), PathBuf::from);
+    options.environment.push((
+        "BELF_STORAGE_ROOT".to_owned(),
+        storage_root.to_string_lossy().into_owned(),
+    ));
+    let scope = SessionScope::new("org_smoke", Some("device_smoke".to_owned()));
+    let mut process = ModuleProcess::spawn(installed, scope, options)?;
     let response = process.invoke(ProtocolEnvelope {
         protocol_version: 1,
         message_id: "msg_smoke".to_owned(),
@@ -104,6 +105,7 @@ fn limits() -> HostLimits {
 
 struct InstalledFixture {
     root: PathBuf,
+    entrypoint: PathBuf,
 }
 
 impl InstalledFixture {
@@ -113,9 +115,16 @@ impl InstalledFixture {
             std::env::temp_dir().join(format!("belf-module-smoke-{}-{nonce}", std::process::id()));
         let module_root = root.join(module_id);
         let version_root = module_root.join("versions").join(version);
-        let installed_executable = version_root
-            .join("bin")
-            .join(platform_executable_name(module_id));
+        // Keep a runtime extension such as `.jar`, `.py`, or `.js` so the host
+        // picks the matching launcher; a compiled executable keeps the
+        // extension-neutral name the registry uses.
+        let entrypoint = match executable.extension() {
+            Some(extension) if extension != "exe" => {
+                PathBuf::from("bin").join(format!("{module_id}.{}", extension.to_string_lossy()))
+            }
+            _ => PathBuf::from("bin").join(module_id),
+        };
+        let installed_executable = version_root.join(platform_executable_path(&entrypoint));
         fs::create_dir_all(
             installed_executable
                 .parent()
@@ -137,11 +146,15 @@ impl InstalledFixture {
         )?;
         fs::copy(executable, &installed_executable)?;
         make_executable(&installed_executable)?;
-        Ok(Self { root })
+        Ok(Self { root, entrypoint })
     }
 
     fn root(&self) -> &Path {
         &self.root
+    }
+
+    fn entrypoint(&self) -> &Path {
+        &self.entrypoint
     }
 
     fn storage_root(&self) -> PathBuf {
@@ -169,12 +182,10 @@ fn make_executable(_path: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn platform_executable_name(module_id: &str) -> String {
-    format!("{module_id}.exe")
-}
-
-#[cfg(not(windows))]
-fn platform_executable_name(module_id: &str) -> String {
-    module_id.to_owned()
+fn platform_executable_path(entrypoint: &Path) -> PathBuf {
+    if cfg!(windows) && entrypoint.extension().is_none() {
+        entrypoint.with_extension("exe")
+    } else {
+        entrypoint.to_path_buf()
+    }
 }

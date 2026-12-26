@@ -44,6 +44,10 @@ A [profile](execution-profiles.md) selects transport and deployment. The envelop
 | `moduleId` | Canonical immutable module ID. |
 | `organizationId` | Required for command, result, and event messages. |
 | `deviceId` | Optional trusted device context; native clients set it from host authorization, never from web content. |
+
+`organizationId`, `deviceId`, and `idempotencyKey` are optional members. When
+a message has no value for one of them, the member is omitted; `null` is not a
+valid value and readers reject it.
 | `kind` | `command`, `result`, `event`, `error`, or `health`. |
 | `name` | Starts with `<moduleId>.`, except health messages. |
 | `timestamp` | RFC 3339 timestamp with an offset. |
@@ -59,11 +63,15 @@ digits, `_`, `-`, `.`, or `:`. They are identifiers, not display text.
   idempotency context. Native client hosts also attach their authenticated
   `deviceId`.
 - A `result` correlates with a command through host state and returns a declared
-  output type. On stdio it reuses the command `messageId` and `name`.
+  output type. It reuses the command `messageId` and `name`.
 - An `event` announces a committed state change. Its payload contains IDs only.
-- An `error` carries a stable module-namespaced error name and structured data.
+- An `error` answers a command with a stable module-namespaced error name, such
+  as `calendar.event-not-found`, and structured data. It reuses the command
+  `messageId`, not its `name`.
 - A `health` message supports process readiness and liveness without an
-  organization.
+  organization. Its payload `status` is `ready` or `ok` while the module can
+  take commands; any other value, such as `degraded` or `failing`, reports
+  that it cannot.
 
 Transport implementations must authenticate the peer, apply size and timeout
 limits, correlate results to commands, and reject unsolicited messages. Those
@@ -71,9 +79,12 @@ transport mechanics are host responsibilities rather than fields added to the
 v1 contract.
 
 The native host accepts exactly one terminal `result` or `error` for a pending
-command. Duplicate, orphan, mismatched-name, or mismatched-module responses make
-the session unhealthy. Events remain independent and may arrive while a command
-is pending.
+command. The response repeats the command `messageId`, `organizationId`, and
+`deviceId`; a `result` also repeats its `name`. Duplicate, orphan, mismatched
+ID, mismatched result name, mismatched organization or device, and
+mismatched-module responses make the session unhealthy. Events remain
+independent and may arrive while a command is pending; each belongs to the
+session organization and either omits `deviceId` or names the session device.
 
 Envelope validation and contract validation are separate, mandatory steps.
 `ProtocolEnvelope::validate()` checks only the common envelope invariants.
