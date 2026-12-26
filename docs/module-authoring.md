@@ -45,7 +45,11 @@ legacy URLs can differ from the canonical ID.
 - `fullstack`: TypeScript services, HTTP adapter, and frontend.
 - `backend`: TypeScript services and HTTP adapter without frontend metadata.
 - `frontend`: TypeScript service shell and frontend contribution.
-- `native`: C# project and service for an out-of-process native module.
+- `native`: an out-of-process native module. C# by default; `--language rust`
+  creates a Cargo package and `--language go` a Go module, each building one
+  executable at `bin/<id>`; `--language python` creates a standard-library
+  Python module, and `--language java` or `--language kotlin` a Maven project
+  that builds `bin/<id>.jar`.
 - `wasm`: minimal Rust WASM service shell.
 - `integration`: JSON descriptor for a remote integration.
 
@@ -86,9 +90,9 @@ Run generation after every manifest or contract change:
 belf module generate
 ```
 
-Generated TypeScript, C#, Rust, and Go bindings are safe to commit and must not
-be edited. Their source hash lets CI prove which canonical contract produced
-them.
+Generated TypeScript, C#, Rust, Go, Python, Java, and Kotlin bindings are safe to
+commit and must not be edited. Their source hash lets CI prove which canonical
+contract produced them.
 
 ## 5. Implement services first
 
@@ -141,7 +145,8 @@ TypeScript imports use only:
 import type * as MessagingContracts from "@belf-module/messaging/contracts";
 ```
 
-Equivalent generated aliases exist for C#, Rust, and Go. Never import a foreign
+Equivalent generated aliases exist for C#, Rust, Go, and Python. Java and
+Kotlin name another module's contracts by its package, `uz.belf.modules.<id without '-'>`. Never import a foreign
 service, adapter, migration, frontend file, or table. Reactions that do not need
 a synchronous response use events instead of direct calls.
 
@@ -249,9 +254,15 @@ Module Protocol v1. It needs:
 5. declared test commands;
 6. packaging of its runtime entrypoint.
 
-Go already has generated contract output but no dedicated v1 scaffold. Rust has
-generated bindings and a minimal WASM scaffold. Adding richer templates does not
-change the manifest or protocol.
+TypeScript, C#, Rust, Go, Python, Java, and Kotlin satisfy these for their runtimes. In the SDK, each
+language is one pack in `crates/belf-sdk/src/languages/`: its scaffold templates
+per runtime, the files `belf module add` writes, the contract binding generator,
+import-boundary rules, source extensions, build directories, and the toolchain
+`belf doctor` reports. Adding a language means adding one pack; the manifest and
+protocol do not change.
+
+The WASM preset stays a minimal Rust shell until the host-to-WASM interface is
+defined.
 
 ## Review checklist
 

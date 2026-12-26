@@ -1,0 +1,59 @@
+// Command {{module_id}} runs the {{module_id}} module as a Module Protocol v1
+// process: one JSON envelope per line on stdin, one response per line on
+// stdout.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/BELF-uz/belf-modules/{{module_id}}/runtime/protocol"
+	"github.com/BELF-uz/belf-modules/{{module_id}}/services"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(arguments []string) error {
+	if slices.Contains(arguments, "--self-test") || slices.Contains(arguments, "--health") {
+		response, err := protocol.Handle(protocol.HealthRequest())
+		if err != nil {
+			return err
+		}
+		if response.ModuleID != services.ModuleID || response.Payload["status"] != "ok" {
+			return errors.New("runtime self-test failed")
+		}
+		return json.NewEncoder(os.Stdout).Encode(response)
+	}
+
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	encoder := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var request protocol.Envelope
+		if err := json.Unmarshal(line, &request); err != nil {
+			return err
+		}
+		response, err := protocol.Handle(request)
+		if err != nil {
+			return err
+		}
+		if err := encoder.Encode(response); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}

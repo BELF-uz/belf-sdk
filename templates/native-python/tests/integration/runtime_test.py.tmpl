@@ -1,0 +1,27 @@
+import unittest
+
+from runtime.protocol import handle_envelope, health_request
+from services.{{snake_id}}_service import MODULE_ID, describe
+
+
+class RuntimeTest(unittest.TestCase):
+    def test_answers_health_requests(self) -> None:
+        response = handle_envelope(health_request())
+        self.assertEqual(response["moduleId"], MODULE_ID)
+        self.assertEqual(response["messageId"], "health-check:result")
+        self.assertEqual(response["payload"], {"status": "ok"})
+
+    def test_rejects_requests_it_does_not_handle(self) -> None:
+        request = health_request()
+        request["kind"] = "command"
+        with self.assertRaises(ValueError):
+            handle_envelope(request)
+
+    def test_service_describes_the_module_for_an_organization(self) -> None:
+        description = describe("org-1")
+        self.assertEqual(description.module_id, "{{module_id}}")
+        self.assertEqual(description.organization_id, "org-1")
+
+
+if __name__ == "__main__":
+    unittest.main()

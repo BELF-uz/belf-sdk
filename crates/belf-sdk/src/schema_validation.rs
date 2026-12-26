@@ -47,6 +47,12 @@ fn validate_node(
         }
     }
 
+    if let Some(all) = schema.get("allOf").and_then(Value::as_array) {
+        for alternative in all {
+            validate_node(root, alternative, instance, path, violations);
+        }
+    }
+
     if let Some(expected) = schema.get("const")
         && expected != instance
     {
@@ -86,6 +92,13 @@ fn validate_node(
     }
 
     if let Some(object) = instance.as_object() {
+        if let Some(minimum) = schema.get("minProperties").and_then(Value::as_u64)
+            && object.len() < minimum as usize
+        {
+            violations.push(format!(
+                "{path}: object has fewer than {minimum} properties"
+            ));
+        }
         if let Some(required) = schema.get("required").and_then(Value::as_array) {
             for name in required.iter().filter_map(Value::as_str) {
                 if !object.contains_key(name) {

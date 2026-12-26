@@ -2,8 +2,9 @@
 
 BELF SDK separates a stable module model from each host and runtime. The Rust
 CLI is build-time tooling; it is not the BELF application core. Its outputs can
-be consumed by the current C# backend, `belf-saas`, desktop clients, native
-workers, or a future Rust core.
+be consumed by the `belf-saas` backend (TypeScript in a Cloudflare Worker, or
+Node.js when self-hosted), BELF Client on employee computers, native workers, or
+a future Rust core.
 
 ## Architectural boundaries
 

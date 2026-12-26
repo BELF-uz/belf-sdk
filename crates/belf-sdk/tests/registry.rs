@@ -288,7 +288,7 @@ fn registry_normalizes_legacy_and_sorts_profiles_without_runtime() {
         serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     module.as_object_mut().unwrap().remove("runtime");
     module["executionProfiles"] = serde_json::json!([
-        {"id":"web","kind":"web-extension","transport":"https","language":"typescript","entrypoint":"frontend/index.jsx","origin":"https://beta.modules.example.com"},
+        {"id":"web","kind":"web-extension","transport":"https","language":"typescript","entrypoint":"frontend/index.jsx"},
         {"id":"desktop","kind":"native-sidecar","transport":"stdio","lifecycle":"child-process","language":"rust","entrypoint":"bin/beta"}
     ]);
     let generate = |module: &serde_json::Value| {
@@ -301,8 +301,10 @@ fn registry_normalizes_legacy_and_sorts_profiles_without_runtime() {
         serde_json::to_value(registry).unwrap()
     };
     let value = generate(&module);
+    assert_eq!(value["schemaVersion"], 2);
     let modules = value["modules"].as_array().unwrap();
     assert!(modules.iter().all(|m| m.get("runtime").is_none()));
+    assert_eq!(modules[0]["executionProfiles"][0]["kind"], "worker");
     assert_eq!(
         modules[0]["executionProfiles"][0]["legacyRuntimeKind"],
         "node"

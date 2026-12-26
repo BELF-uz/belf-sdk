@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use belf_module_protocol::{ExecutionProfile, ExecutionTransport, is_canonical_module_id};
+use belf_module_protocol::{
+    ExecutionProfile, ExecutionTransport, current_platform, is_canonical_module_id,
+};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
 use thiserror::Error;
@@ -15,6 +17,10 @@ pub struct RuntimeRegistry {
     #[serde(default, skip)]
     pub unavailable: Vec<UnavailableModule>,
 }
+
+/// Version 1 registries carry `runtime`; version 2 registries carry
+/// `executionProfiles`. Both are read for one release.
+const SUPPORTED_SCHEMAS: [u32; 2] = [1, 2];
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "RegistryEntry")]
@@ -80,18 +86,24 @@ impl TryFrom<RegistryEntry> for RuntimeModule {
                         return Err(format!("{}: ambiguous native child profiles", entry.id));
                     }
                 }
-                // A service or web extension must never be started as a local
-                // child process. RuntimeRegistry filters these descriptors.
-                let selected = child.unwrap_or(&profiles[0]);
-                RuntimeDescriptor {
-                    kind: if child.is_some() {
-                        "native"
-                    } else {
-                        "unsupported"
+                // A worker, service or web extension must never be started as a
+                // local child process, and neither may a sidecar without an
+                // executable for this platform. RuntimeRegistry filters these.
+                let platform = current_platform();
+                match child.and_then(|profile| Some((profile, profile.entrypoint_for(platform)?))) {
+                    Some((profile, entrypoint)) => RuntimeDescriptor {
+                        kind: "native".into(),
+                        language: profile.language.clone(),
+                        entrypoint: entrypoint.into(),
+                    },
+                    None => {
+                        let selected = child.unwrap_or(&profiles[0]);
+                        RuntimeDescriptor {
+                            kind: "unsupported".into(),
+                            language: selected.language.clone(),
+                            entrypoint: selected.files().next().unwrap_or_default().into(),
+                        }
                     }
-                    .into(),
-                    language: selected.language.clone(),
-                    entrypoint: selected.entrypoint.clone().into(),
                 }
             }
             _ => {
@@ -165,7 +177,7 @@ impl RuntimeRegistry {
                 path: path.to_path_buf(),
                 source,
             })?;
-        if registry.schema_version != 1 {
+        if !SUPPORTED_SCHEMAS.contains(&registry.schema_version) {
             return Err(RegistryError::UnsupportedSchema(registry.schema_version));
         }
         registry
@@ -176,7 +188,7 @@ impl RuntimeRegistry {
     }
 
     fn validate(&mut self, core_version: &Version) -> Result<(), RegistryError> {
-        if self.schema_version != 1 {
+        if !SUPPORTED_SCHEMAS.contains(&self.schema_version) {
             return Err(RegistryError::UnsupportedSchema(self.schema_version));
         }
 

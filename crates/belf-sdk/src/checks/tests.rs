@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::generate::{expected_bindings, sha256_hex};
+use crate::languages;
 use crate::{ValidationReport, checks::CheckContext};
 
 #[derive(Deserialize)]
@@ -56,11 +57,7 @@ fn has_test_file(context: &CheckContext<'_>, directory: &str) -> bool {
     let prefix = format!("{directory}/");
     context.files.iter().any(|file| {
         let path = file.display_path();
-        path.starts_with(&prefix)
-            && (path.contains(".test.")
-                || path.contains(".spec.")
-                || path.ends_with("_test.go")
-                || path.ends_with("_test.rs"))
+        path.starts_with(&prefix) && languages::is_test_file(&path)
     })
 }
 

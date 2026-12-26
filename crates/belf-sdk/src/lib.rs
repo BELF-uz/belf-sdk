@@ -4,6 +4,7 @@ mod checks;
 pub mod contract;
 pub mod generate;
 pub mod identity;
+mod languages;
 pub mod manifest;
 pub mod package;
 mod path_safety;
