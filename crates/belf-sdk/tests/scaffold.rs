@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use belf_sdk::{ModuleContract, ModuleManifest, Preset, ScaffoldOptions, scaffold_module};
+use belf_sdk::{
+    ExecutionProfileKind, ModuleContract, ModuleManifest, Preset, ScaffoldOptions, scaffold_module,
+};
 
 static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
@@ -118,8 +120,9 @@ fn fullstack_manifest_and_contract_are_valid_sources_of_truth() {
 
     assert!(manifest.validate().is_valid());
     assert!(contract.validate().is_valid());
-    assert_eq!(manifest.runtime.as_ref().unwrap().kind, "node");
-    assert_eq!(manifest.runtime.as_ref().unwrap().language, "typescript");
+    assert_eq!(profile(&manifest).kind, ExecutionProfileKind::Worker);
+    assert!(manifest.runtime.is_none());
+    assert_eq!(profile(&manifest).language, "typescript");
     assert!(manifest.frontend.is_some());
     assert_eq!(contract.module_id.as_str(), "calendar");
 }
@@ -131,8 +134,9 @@ fn native_csharp_manifest_omits_optional_database_and_frontend_contributions() {
     let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
 
     assert!(manifest.validate().is_valid());
-    assert_eq!(manifest.runtime.as_ref().unwrap().kind, "native");
-    assert_eq!(manifest.runtime.as_ref().unwrap().language, "csharp");
+    assert_eq!(profile(&manifest).kind, ExecutionProfileKind::NativeSidecar);
+    assert!(manifest.runtime.is_none());
+    assert_eq!(profile(&manifest).language, "csharp");
     assert!(manifest.data.tables.is_empty());
     assert!(manifest.data.storage.is_empty());
     assert!(manifest.frontend.is_none());
@@ -223,7 +227,7 @@ fn production_presets_have_runnable_entrypoints_and_real_self_tests() {
         assert!(
             result
                 .root
-                .join(&manifest.runtime.as_ref().unwrap().entrypoint)
+                .join(profile(&manifest).entrypoint.as_deref().unwrap())
                 .is_file()
         );
         assert!(
@@ -234,7 +238,14 @@ fn production_presets_have_runnable_entrypoints_and_real_self_tests() {
                 .any(|command| command == "npm test")
         );
         let package = fs::read_to_string(result.root.join("package.json")).unwrap();
-        assert!(package.contains("--self-test"));
+        assert!(package.contains("\"test\": \"node --test\""));
+        let worker = fs::read_to_string(result.root.join("runtime/index.js")).unwrap();
+        assert!(worker.contains("export default {"));
+        assert!(worker.contains("async fetch(request)"));
+        assert!(
+            !worker.contains("from \"node:"),
+            "a worker cannot import Node modules"
+        );
         assert!(
             result
                 .root
@@ -341,10 +352,11 @@ fn native_rust_scaffold_is_a_self_contained_cargo_package() {
     let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
 
     assert!(manifest.validate().is_valid());
-    assert_eq!(manifest.runtime.as_ref().unwrap().kind, "native");
-    assert_eq!(manifest.runtime.as_ref().unwrap().language, "rust");
+    assert_eq!(profile(&manifest).kind, ExecutionProfileKind::NativeSidecar);
+    assert!(manifest.runtime.is_none());
+    assert_eq!(profile(&manifest).language, "rust");
     assert_eq!(
-        manifest.runtime.as_ref().unwrap().entrypoint,
+        profile(&manifest).entrypoint.as_deref().unwrap(),
         "bin/billing-sync"
     );
     assert!(manifest.frontend.is_none());
@@ -381,10 +393,11 @@ fn native_go_scaffold_declares_the_module_path_used_by_import_checks() {
     let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
 
     assert!(manifest.validate().is_valid());
-    assert_eq!(manifest.runtime.as_ref().unwrap().kind, "native");
-    assert_eq!(manifest.runtime.as_ref().unwrap().language, "go");
+    assert_eq!(profile(&manifest).kind, ExecutionProfileKind::NativeSidecar);
+    assert!(manifest.runtime.is_none());
+    assert_eq!(profile(&manifest).language, "go");
     assert_eq!(
-        manifest.runtime.as_ref().unwrap().entrypoint,
+        profile(&manifest).entrypoint.as_deref().unwrap(),
         "bin/billing-sync"
     );
     assert_eq!(
@@ -429,10 +442,11 @@ fn native_python_scaffold_uses_importable_snake_case_files() {
     let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
 
     assert!(manifest.validate().is_valid());
-    assert_eq!(manifest.runtime.as_ref().unwrap().kind, "native");
-    assert_eq!(manifest.runtime.as_ref().unwrap().language, "python");
+    assert_eq!(profile(&manifest).kind, ExecutionProfileKind::NativeSidecar);
+    assert!(manifest.runtime.is_none());
+    assert_eq!(profile(&manifest).language, "python");
     assert_eq!(
-        manifest.runtime.as_ref().unwrap().entrypoint,
+        profile(&manifest).entrypoint.as_deref().unwrap(),
         "runtime/main.py"
     );
     for relative in [
@@ -463,9 +477,9 @@ fn native_java_scaffold_builds_a_runtime_jar_from_the_module_layout() {
     let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
 
     assert!(manifest.validate().is_valid());
-    assert_eq!(manifest.runtime.as_ref().unwrap().language, "java");
+    assert_eq!(profile(&manifest).language, "java");
     assert_eq!(
-        manifest.runtime.as_ref().unwrap().entrypoint,
+        profile(&manifest).entrypoint.as_deref().unwrap(),
         "bin/billing-sync.jar"
     );
     assert_eq!(
@@ -501,9 +515,9 @@ fn native_kotlin_scaffold_builds_a_runtime_jar_with_maven() {
     let manifest = ModuleManifest::load(&result.root.join("belf.module.yaml")).unwrap();
 
     assert!(manifest.validate().is_valid());
-    assert_eq!(manifest.runtime.as_ref().unwrap().language, "kotlin");
+    assert_eq!(profile(&manifest).language, "kotlin");
     assert_eq!(
-        manifest.runtime.as_ref().unwrap().entrypoint,
+        profile(&manifest).entrypoint.as_deref().unwrap(),
         "bin/billing-sync.jar"
     );
     assert_eq!(
@@ -531,4 +545,11 @@ fn native_kotlin_scaffold_builds_a_runtime_jar_with_maven() {
             .unwrap()
             .contains("put(\"name\", \"${BillingSyncService.MODULE_ID}.health\")")
     );
+}
+
+/// The single execution profile of a scaffolded module.
+fn profile(manifest: &ModuleManifest) -> &belf_sdk::ExecutionProfile {
+    let profiles = manifest.execution_profiles.as_ref().unwrap();
+    assert_eq!(profiles.len(), 1);
+    &profiles[0]
 }

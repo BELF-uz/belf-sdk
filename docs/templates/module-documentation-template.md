@@ -15,7 +15,7 @@ name or URL alias.
 - Current module version: `<semantic version>`
 - Supported BELF Core range: `<semantic version requirement>`
 - Module Protocol version: `1`
-- Runtime kind and language: `<runtime>`
+- Execution profiles: `<profile IDs with their kinds and languages>`
 - Installed-client requirement: `<none, optional, or required; version and capabilities>`
 - Owning team and operational contact: `<team>`
 

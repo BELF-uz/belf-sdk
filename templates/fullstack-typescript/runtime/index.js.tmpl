@@ -1,5 +1,9 @@
-import { pathToFileURL } from "node:url";
-import readline from "node:readline";
+// The module's worker. BELF SaaS runs it in Cloudflare Workers for Platforms
+// and self-hosted installations run it in workerd, so it uses Web APIs only:
+// no `node:` imports, no file system and no process.
+//
+// The host sends one Module Protocol v1 envelope per POST request and expects
+// the result envelope as the JSON response.
 
 export function handleEnvelope(envelope) {
   if (envelope?.protocolVersion !== 1 || envelope?.kind !== "health") {
@@ -19,39 +23,28 @@ export function handleEnvelope(envelope) {
   };
 }
 
-function healthRequest() {
-  return {
-    protocolVersion: 1,
-    messageId: "health-check",
-    moduleId: "{{module_id}}",
-    organizationId: null,
-    deviceId: null,
-    kind: "health",
-    name: "{{module_id}}.health",
-    timestamp: new Date().toISOString(),
-    idempotencyKey: null,
-    payload: {},
-  };
+function json(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
 }
 
-async function main() {
-  if (process.argv.includes("--self-test") || process.argv.includes("--health")) {
-    const response = handleEnvelope(healthRequest());
-    if (response.moduleId !== "{{module_id}}" || response.payload.status !== "ok") {
-      throw new Error("runtime self-test failed");
+export default {
+  async fetch(request) {
+    if (request.method !== "POST") {
+      return new Response(null, { status: 405, headers: { allow: "POST" } });
     }
-    process.stdout.write(`${JSON.stringify(response)}\n`);
-    return;
-  }
-
-  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-  for await (const line of input) {
-    if (line.trim()) {
-      process.stdout.write(`${JSON.stringify(handleEnvelope(JSON.parse(line)))}\n`);
+    let envelope;
+    try {
+      envelope = await request.json();
+    } catch {
+      return json({ error: "expected a JSON Module Protocol v1 envelope" }, 400);
     }
-  }
-}
-
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  await main();
-}
+    try {
+      return json(handleEnvelope(envelope));
+    } catch (error) {
+      return json({ error: error.message }, 400);
+    }
+  },
+};

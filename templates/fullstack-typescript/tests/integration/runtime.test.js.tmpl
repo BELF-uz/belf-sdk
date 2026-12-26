@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { handleEnvelope } from "../../runtime/index.js";
+import worker from "../../runtime/index.js";
 
-test("runtime exchanges a Module Protocol v1 health envelope", () => {
-  const response = handleEnvelope({
+function healthRequest() {
+  return {
     protocolVersion: 1,
     messageId: "test-health",
     moduleId: "{{module_id}}",
@@ -15,9 +15,28 @@ test("runtime exchanges a Module Protocol v1 health envelope", () => {
     timestamp: "2026-12-19T00:00:00Z",
     idempotencyKey: null,
     payload: {},
-  });
+  };
+}
 
-  assert.equal(response.protocolVersion, 1);
-  assert.equal(response.moduleId, "{{module_id}}");
-  assert.equal(response.payload.status, "ok");
+function post(body) {
+  return worker.fetch(
+    new Request("https://module.invalid/", { method: "POST", body }),
+  );
+}
+
+test("worker answers a Module Protocol v1 health envelope", async () => {
+  const response = await post(JSON.stringify(healthRequest()));
+  assert.equal(response.status, 200);
+  const envelope = await response.json();
+  assert.equal(envelope.protocolVersion, 1);
+  assert.equal(envelope.messageId, "test-health:result");
+  assert.equal(envelope.moduleId, "{{module_id}}");
+  assert.equal(envelope.payload.status, "ok");
+});
+
+test("worker rejects other methods and malformed envelopes", async () => {
+  const get = await worker.fetch(new Request("https://module.invalid/"));
+  assert.equal(get.status, 405);
+  assert.equal((await post("not json")).status, 400);
+  assert.equal((await post(JSON.stringify({ protocolVersion: 2 }))).status, 400);
 });

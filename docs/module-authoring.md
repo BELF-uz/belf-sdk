@@ -42,15 +42,17 @@ legacy URLs can differ from the canonical ID.
 
 ## 2. Select a preset
 
-- `fullstack`: TypeScript services, HTTP adapter, and frontend.
-- `backend`: TypeScript services and HTTP adapter without frontend metadata.
-- `frontend`: TypeScript service shell and frontend contribution.
+- `fullstack`: TypeScript services, HTTP adapter, frontend, and a worker
+  `runtime/index.js` that answers Module Protocol requests through `fetch`.
+- `backend`: the same without frontend metadata.
+- `frontend`: TypeScript service shell, worker, and frontend contribution.
 - `native`: an out-of-process native module. C# by default; `--language rust`
   creates a Cargo package and `--language go` a Go module, each building one
   executable at `bin/<id>`; `--language python` creates a standard-library
   Python module, and `--language java` or `--language kotlin` a Maven project
   that builds `bin/<id>.jar`.
-- `wasm`: minimal Rust WASM service shell.
+- `wasm`: minimal Rust WASM service shell, declared as a worker with a
+  `.wasm` entrypoint.
 - `integration`: JSON descriptor for a remote integration.
 
 All presets create the same structural directories. Empty directories contain a
@@ -58,13 +60,13 @@ marker so the architecture is visible in version control.
 
 ## 3. Complete the manifest
 
-Edit identity, compatibility, runtime, dependencies, personal-data categories,
+Edit identity, compatibility, execution profiles, dependencies, personal-data categories,
 and hooks in `belf.module.yaml`. Use `belf module add` for generated resources so
 manifest and files change together.
 
 If the module needs an installed BELF client, declare `clientRequirements` with
 `required`, a semantic client version range, and capabilities prefixed by the
-module ID. Do not infer this from `runtime.kind` or hardcode a monitoring ID in
+module ID. Do not infer this from the profile kind or hardcode a monitoring ID in
 the host.
 
 The manifest never contains a tariff. The host's entitlement system decides
@@ -262,7 +264,8 @@ import-boundary rules, source extensions, build directories, and the toolchain
 protocol do not change.
 
 The WASM preset stays a minimal Rust shell until the host-to-WASM interface is
-defined.
+defined. A worker host runs a `.wasm` entrypoint through its own JavaScript
+shim, which will implement that interface.
 
 ## Review checklist
 

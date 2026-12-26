@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use assert_cmd::Command;
-use belf_sdk::ModuleManifest;
 use belf_sdk::manifest::{ClientRequirementsManifest, PersonalDataManifest};
+use belf_sdk::{ExecutionProfileKind, ModuleManifest};
 use zip::ZipArchive;
 
 static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
@@ -157,27 +157,49 @@ fn smoke_test_packaged_runtime(archive_path: &Path, destination: &Path) {
     }
 
     let manifest = ModuleManifest::load(&destination.join("belf.module.yaml")).unwrap();
-    let mut command = match manifest.runtime.as_ref().unwrap().kind.as_str() {
-        "node" => {
+    let profiles = manifest.normalized_execution_profiles().unwrap();
+    let [profile] = profiles.as_slice() else {
+        panic!("scaffolded modules declare one profile");
+    };
+    let entrypoint = profile.entrypoint.as_deref().unwrap();
+    let mut command = match (profile.kind, profile.language.as_str()) {
+        // Load the packaged bundle the way a worker host does: as an ES
+        // module whose default export answers POST requests.
+        (ExecutionProfileKind::Worker, "typescript") => {
             let mut command = Command::new("node");
-            command.arg(&manifest.runtime.as_ref().unwrap().entrypoint);
+            command.args(["--input-type=module", "-e", WORKER_SMOKE_TEST, entrypoint]);
             command
         }
-        "native" => {
+        (ExecutionProfileKind::NativeSidecar, "csharp") => {
             let mut command = Command::new("dotnet");
-            command.arg(&manifest.runtime.as_ref().unwrap().entrypoint);
+            command.args([entrypoint, "--self-test"]);
             command
         }
-        kind => panic!("unsupported packaged runtime in end-to-end test: {kind}"),
+        (kind, language) => {
+            panic!("unsupported packaged runtime in end-to-end test: {kind:?} {language}")
+        }
     };
     command
         .current_dir(destination)
-        .arg("--self-test")
         .assert()
         .success()
         .stdout(predicates::str::contains(manifest.id.as_str()))
         .stdout(predicates::str::contains("status"));
 }
+
+const WORKER_SMOKE_TEST: &str = r#"
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+const worker = (await import(pathToFileURL(resolve(process.argv[1])).href)).default;
+const response = await worker.fetch(new Request("https://module.invalid/", {
+  method: "POST",
+  body: JSON.stringify({ protocolVersion: 1, messageId: "smoke", moduleId: "smoke", organizationId: null,
+    deviceId: null, kind: "health", name: "smoke.health", timestamp: "2026-12-26T00:00:00Z",
+    idempotencyKey: null, payload: {} }),
+}));
+if (response.status !== 200) throw new Error(`worker answered ${response.status}`);
+process.stdout.write(await response.text());
+"#;
 
 #[test]
 fn retained_reference_modules_pass_strict_check_and_registry_generation() {

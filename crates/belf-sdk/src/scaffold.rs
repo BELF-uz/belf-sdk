@@ -12,7 +12,10 @@ use crate::manifest::{
     TestsManifest,
 };
 use crate::templates::assets_for;
-use crate::{DerivedNames, ModuleId, ModuleIdError};
+use crate::{
+    DerivedNames, ExecutionProfile, ExecutionProfileKind, ExecutionTransport, ModuleId,
+    ModuleIdError, ServiceLifecycle,
+};
 
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -69,7 +72,9 @@ impl Preset {
         }
     }
 
-    /// The manifest `runtime.kind` modules of this preset run on.
+    /// The runtime kind of the preset's language targets: `node` and `wasm`
+    /// scaffold a worker profile, `native` a native sidecar, and `remote` a
+    /// legacy runtime.
     fn runtime_kind(self) -> &'static str {
         match self {
             Self::Fullstack | Self::Backend | Self::Frontend => "node",
@@ -306,11 +311,8 @@ fn generate_staging(
         })?;
     }
 
-    let runtime = RuntimeManifest {
-        kind: target.kind.to_owned(),
-        language: language.to_owned(),
-        entrypoint: render(target.entrypoint, &names, &display_name, &pascal_id),
-    };
+    let entrypoint = render(target.entrypoint, &names, &display_name, &pascal_id);
+    let runtime = scaffold_runtime(target.kind, language, entrypoint);
     let tests = target
         .test_commands
         .iter()
@@ -371,10 +373,52 @@ fn generate_staging(
     Ok(())
 }
 
+/// How a new module declares where it runs: one execution profile, or the
+/// legacy `runtime` for a remote integration, which BELF does not host.
+enum ScaffoldRuntime {
+    Profile(ExecutionProfile),
+    Legacy(RuntimeManifest),
+}
+
+fn scaffold_runtime(kind: &str, language: &str, entrypoint: String) -> ScaffoldRuntime {
+    let (id, kind, transport, lifecycle) = match kind {
+        "native" => (
+            "desktop",
+            ExecutionProfileKind::NativeSidecar,
+            ExecutionTransport::Stdio,
+            Some(ServiceLifecycle::ChildProcess),
+        ),
+        "node" | "wasm" => (
+            "server",
+            ExecutionProfileKind::Worker,
+            ExecutionTransport::Https,
+            None,
+        ),
+        _ => {
+            return ScaffoldRuntime::Legacy(RuntimeManifest {
+                kind: kind.to_owned(),
+                language: language.to_owned(),
+                entrypoint,
+            });
+        }
+    };
+    ScaffoldRuntime::Profile(ExecutionProfile {
+        id: id.to_owned(),
+        kind,
+        language: language.to_owned(),
+        entrypoint: Some(entrypoint),
+        platforms: Default::default(),
+        transport,
+        lifecycle,
+        dockerfile: None,
+        legacy_runtime_kind: None,
+    })
+}
+
 fn build_manifest(
     module_id: &ModuleId,
     preset: Preset,
-    runtime: RuntimeManifest,
+    runtime: ScaffoldRuntime,
     tests: Vec<String>,
     display_name: &str,
     pascal_id: &str,
@@ -393,8 +437,14 @@ fn build_manifest(
             core: ">=1.0.0, <2.0.0".to_owned(),
             protocol: 1,
         },
-        runtime: Some(runtime),
-        execution_profiles: None,
+        runtime: match &runtime {
+            ScaffoldRuntime::Legacy(runtime) => Some(runtime.clone()),
+            ScaffoldRuntime::Profile(_) => None,
+        },
+        execution_profiles: match runtime {
+            ScaffoldRuntime::Profile(profile) => Some(vec![profile]),
+            ScaffoldRuntime::Legacy(_) => None,
+        },
         client_requirements: None,
         depends_on: Vec::new(),
         permissions: Vec::new(),
