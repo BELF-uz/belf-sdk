@@ -18,6 +18,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Check signed release metadata against host policy.
+    Package {
+        #[command(subcommand)]
+        command: PromotionCommand,
+    },
     /// Create, extend, validate, test, and package a module.
     Module {
         #[command(subcommand)]
@@ -30,6 +35,18 @@ enum Command {
     },
     /// Report the local toolchain capabilities used by modules.
     Doctor,
+}
+
+#[derive(Debug, Subcommand)]
+enum PromotionCommand {
+    Verify {
+        #[arg(long)]
+        artifact: PathBuf,
+        #[arg(long)]
+        metadata: PathBuf,
+        #[arg(long)]
+        keys: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -139,6 +156,17 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     match cli.command {
+        Command::Package {
+            command:
+                PromotionCommand::Verify {
+                    artifact,
+                    metadata,
+                    keys,
+                },
+        } => {
+            let digest = belf_sdk::verify_promotion(&artifact, &metadata, &keys)?;
+            println!("Verified {digest}");
+        }
         Command::Module {
             command: ModuleCommand::New(args),
         } => {

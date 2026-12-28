@@ -544,3 +544,103 @@ fn packaging_keeps_an_entrypoint_inside_otherwise_skipped_directories() {
             .any(|name| name.starts_with("artifacts/old-rid/"))
     );
 }
+
+#[test]
+fn deterministic_promotion_metadata_for_both_examples() {
+    use belf_sdk::{PackageBuildContext, package_module_with_metadata};
+    for (id, profile) in [("calendar", "api"), ("employee-monitoring", "desktop")] {
+        let temp = TestDirectory::new(id);
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/modules")
+            .join(id);
+        let root = temp.0.join("source");
+        copy_example(&source, &root);
+        if id == "employee-monitoring" {
+            assert!(
+                std::process::Command::new("dotnet")
+                    .args(["build", "--nologo"])
+                    .current_dir(&root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let mut c = PackageBuildContext {
+            profile: profile.into(),
+            os: "linux".into(),
+            architecture: "x64".into(),
+            source_repository: "https://example.org/modules".into(),
+            source_commit: "1".repeat(40),
+            sdk_commit: "2".repeat(64),
+            publisher_id: "studio".into(),
+            publisher_key_id: "publisher".into(),
+            sbom_digest: format!("sha256:{}", "c".repeat(64)),
+            workflow: "build".into(),
+            created_at: 10,
+        };
+        let build = |c: &PackageBuildContext, name: &str| {
+            package_module_with_metadata(&root, &temp.0.join(name), c)
+        };
+        let first = build(&c, "first").unwrap();
+        let second = build(&c, "second").unwrap();
+        assert_eq!(
+            fs::read(&first.archive_path).unwrap(),
+            fs::read(second.archive_path).unwrap()
+        );
+        assert_eq!(first.metadata, second.metadata);
+        let metadata: serde_json::Value = serde_json::from_slice(&first.metadata.unwrap()).unwrap();
+        assert_eq!(
+            metadata["packageDigest"],
+            format!("sha256:{}", first.archive_sha256)
+        );
+        assert_eq!(metadata["moduleId"], id);
+        assert_eq!(metadata["profile"], profile);
+        assert_eq!(
+            metadata["byteLength"],
+            fs::metadata(first.archive_path).unwrap().len()
+        );
+        assert_eq!(metadata.as_object().unwrap().len(), 20);
+        c.profile = "absent".into();
+        assert!(build(&c, "bad").is_err());
+        c.profile = profile.into();
+        c.sdk_commit.truncate(7);
+        assert!(build(&c, "bad").is_err());
+        assert!(!temp.0.join("bad").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn promotion_rejects_symlinks_and_parent_traversal() {
+    let t = TestDirectory::new("verify-path");
+    let file = t.0.join("keys");
+    fs::write(&file, "{}").unwrap();
+    let link = t.0.join("alias");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    for path in [link, t.0.join("../keys")] {
+        let e = belf_sdk::verify_promotion(&file, &file, &path).unwrap_err();
+        assert!(e.is::<std::io::Error>());
+    }
+}
+
+fn copy_example(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for item in fs::read_dir(from).unwrap() {
+        let entry = item.unwrap();
+        let name = entry.file_name();
+        if ["bin", "obj", "node_modules", "dist", "target"]
+            .iter()
+            .any(|s| name == *s)
+        {
+            continue;
+        }
+        let dest = to.join(name);
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            copy_example(&entry.path(), &dest)
+        } else {
+            assert!(kind.is_file());
+            fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}

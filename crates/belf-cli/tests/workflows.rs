@@ -128,3 +128,20 @@ fn test_cli_reports_strict_validation_errors_before_execution() {
         .failure()
         .stderr(predicate::str::contains("BELF-GENERATED-MISSING"));
 }
+
+#[test]
+fn promotion_requires_a_trusted_keyset() {
+    Command::cargo_bin("belf")
+        .unwrap()
+        .args([
+            "package",
+            "verify",
+            "--artifact",
+            "module.zip",
+            "--metadata",
+            "envelopes.json",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--keys"));
+}
