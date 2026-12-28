@@ -48,6 +48,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Check v1 security payload schemas
+        run: |
+          python3 -m venv "$RUNNER_TEMP/belf-schema-check"
+          "$RUNNER_TEMP/belf-schema-check/bin/python" -m pip install jsonschema==4.25.1
+          "$RUNNER_TEMP/belf-schema-check/bin/python" scripts/test_security_schemas.py
+
       - name: Verify formatting
         run: cargo fmt --all -- --check
 

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "iss": "https://cloud.belf.uz",
+  "aud": "belf-package-installer",
+  "organizationId": "org-1",
+  "iat": 1797800000,
+  "nbf": 1797800000,
+  "exp": 1797800600,
+  "purpose": "package-verification",
+  "packageKeyIds": [
+    "fixture-publisher"
+  ]
+}

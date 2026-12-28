@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "domain": "belf-device-proof-v1",
+  "nonce": "AAECAwQFBgcICQoLDA0ODw",
+  "leaseJti": "lease-1",
+  "moduleId": "calendar",
+  "moduleVersion": "0.1.0",
+  "packageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "requestId": "request-1"
+}
