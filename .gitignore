@@ -3,3 +3,6 @@
 *.belfmod
 .DS_Store
 
+/bindings/**/bin/
+/bindings/**/obj/
+/bindings/**/node_modules/

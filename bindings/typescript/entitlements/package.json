@@ -1,0 +1,9 @@
+{
+  "name": "@belf/entitlements",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=24"},
+  "scripts": {"test": "node --test test/vectors.test.mjs", "check": "tsc --noEmit --strict --module nodenext --target es2022 --types node src/index.ts"},
+  "dependencies": {"koffi": "3.5.1"},
+  "devDependencies": {"@types/node": "24", "typescript": "5.9.3"}
+}

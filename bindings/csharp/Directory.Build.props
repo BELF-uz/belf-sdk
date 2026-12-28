@@ -1,0 +1,4 @@
+<Project>
+  <!-- SourceLink in .NET 10 rejects Git SHA-256 revision IDs. -->
+  <PropertyGroup><EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries></PropertyGroup>
+</Project>
