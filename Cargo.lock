@@ -170,9 +170,14 @@ dependencies = [
 name = "belf-sdk"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "belf-entitlement",
  "belf-module-host",
  "belf-module-protocol",
  "chrono",
+ "libc",
+ "p256",
+ "rand_core",
  "regex",
  "semver",
  "serde",

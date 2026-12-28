@@ -24,6 +24,9 @@ pub struct PackageResult {
     pub archive_path: PathBuf,
     pub archive_sha256: String,
     pub files: Vec<PackageFile>,
+    /// Unsigned canonical JSON for detached signing by release infrastructure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -34,6 +37,22 @@ pub struct PackageFile {
 }
 
 pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult, PackageError> {
+    build(module_root, output, None)
+}
+
+pub fn package_module_with_metadata(
+    module_root: &Path,
+    output: &Path,
+    context: &crate::PackageBuildContext,
+) -> Result<PackageResult, PackageError> {
+    build(module_root, output, Some(context))
+}
+
+fn build(
+    module_root: &Path,
+    output: &Path,
+    context: Option<&crate::PackageBuildContext>,
+) -> Result<PackageResult, PackageError> {
     let root = absolute_path(module_root)?;
     let validation = validate_module(&root, ValidationLevel::Check);
     if !validation.is_valid() {
@@ -62,10 +81,13 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
         required.extend(profile.dockerfile.iter().cloned());
     }
     let output = resolve_output(&root, output)?;
-    ensure_output_directory(&output)?;
+    let unsigned = context.map(|c| c.prepare(&manifest)).transpose()?;
     let archive_name = format!("{}-{}.belf.zip", manifest.id, manifest.version);
     let archive_path = output.join(archive_name);
 
+    if context.is_none() {
+        ensure_output_directory(&output)?;
+    }
     let mut entries = BTreeMap::new();
     collect_entries(&root, &root, &archive_path, &required, false, &mut entries)?;
     reject_normalized_collisions(&entries)?;
@@ -95,6 +117,17 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
     entries.insert("SHA256SUMS".to_owned(), checksums.into_bytes());
 
     let archive = create_archive(&entries, &executables)?;
+    let archive_sha256 = sha256_hex(&archive);
+    let metadata = unsigned
+        .map(|mut m| {
+            m.byte_length = archive.len() as u64;
+            m.package_digest = format!("sha256:{archive_sha256}");
+            m.canonical()
+        })
+        .transpose()?;
+    if context.is_some() {
+        ensure_output_directory(&output)?;
+    }
     replace_archive(&archive_path, &archive)?;
     let files = entries
         .iter()
@@ -107,7 +140,8 @@ pub fn package_module(module_root: &Path, output: &Path) -> Result<PackageResult
 
     Ok(PackageResult {
         archive_path,
-        archive_sha256: sha256_hex(&archive),
+        archive_sha256,
+        metadata,
         files,
     })
 }
@@ -127,6 +161,8 @@ fn reject_normalized_collisions(entries: &BTreeMap<String, Vec<u8>>) -> Result<(
 
 #[derive(Debug, Error)]
 pub enum PackageError {
+    #[error(transparent)]
+    Metadata(#[from] belf_entitlement::Error),
     #[error("module validation failed:\n{rendered}")]
     InvalidModule {
         diagnostics: ValidationReport,

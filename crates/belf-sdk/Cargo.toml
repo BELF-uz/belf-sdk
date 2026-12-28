@@ -11,6 +11,9 @@ name = "belf_sdk"
 path = "src/lib.rs"
 
 [dependencies]
+belf-entitlement = { path = "../belf-entitlement" }
+base64 = "0.22"
+libc = "0.2"
 belf-module-protocol = { path = "../belf-module-protocol" }
 chrono.workspace = true
 regex.workspace = true
@@ -24,4 +27,6 @@ zip.workspace = true
 
 
 [dev-dependencies]
+p256 = {version="0.13",default-features=false,features=["ecdsa","std"]}
+rand_core = {version="0.6",features=["getrandom"]}
 belf-module-host = { path = "../belf-module-host" }

@@ -9,6 +9,7 @@ pub enum Purpose {
     Lease,
     Device,
     Publisher,
+    Marketplace,
     Organization,
 }
 impl Purpose {
@@ -16,7 +17,7 @@ impl Purpose {
         match self {
             Self::Lease => "belf-entitlement-lease-v1",
             Self::Device => "belf-device-proof-v1",
-            Self::Publisher => "belf-package-metadata-v1",
+            Self::Publisher | Self::Marketplace => "belf-package-metadata-v1",
             Self::Organization => "belf-organization-trust-policy-v1",
         }
     }

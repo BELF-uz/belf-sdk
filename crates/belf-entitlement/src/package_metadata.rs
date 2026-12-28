@@ -2,29 +2,29 @@ use super::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Metadata {
-    schema_version: u8,
-    artifact_kind: String,
-    module_id: String,
-    version: String,
-    profile: String,
-    os: String,
-    architecture: String,
-    package_digest: String,
-    byte_length: u64,
-    source_repository: String,
-    source_commit: String,
-    sdk_commit: String,
-    module_protocol_version: u8,
-    client_version_range: String,
-    core_version_range: String,
-    publisher_id: String,
-    publisher_key_id: String,
-    sbom_digest: String,
-    workflow: String,
-    created_at: u64,
+pub struct PackageMetadata {
+    pub schema_version: u8,
+    pub artifact_kind: String,
+    pub module_id: String,
+    pub version: String,
+    pub profile: String,
+    pub os: String,
+    pub architecture: String,
+    pub package_digest: String,
+    pub byte_length: u64,
+    pub source_repository: String,
+    pub source_commit: String,
+    pub sdk_commit: String,
+    pub module_protocol_version: u8,
+    pub client_version_range: String,
+    pub core_version_range: String,
+    pub publisher_id: String,
+    pub publisher_key_id: String,
+    pub sbom_digest: String,
+    pub workflow: String,
+    pub created_at: u64,
 }
 pub struct PackageContext<'a> {
     pub kind: &'a str,
@@ -51,7 +51,7 @@ pub fn verify_package_metadata<'a>(
     keys: &KeySet,
     c: &PackageContext<'_>,
 ) -> Result<VerifiedPackage<'a>, Error> {
-    let (kid, m): (String, Metadata) = keys.verify(compact, Purpose::Publisher)?;
+    let (kid, m): (String, PackageMetadata) = keys.verify(compact, Purpose::Publisher)?;
     let hash = format!("sha256:{:x}", Sha256::digest(artifact));
     if artifact.is_empty()
         || m.byte_length != artifact.len() as u64
@@ -59,24 +59,7 @@ pub fn verify_package_metadata<'a>(
     {
         return Err(Error::Artifact);
     }
-    if m.schema_version != 1
-        || m.module_protocol_version != 1
-        || m.created_at > MAX_INT
-        || !matches!(m.artifact_kind.as_str(), "client" | "module")
-        || !module_id(&m.module_id)
-        || !module_id(&m.profile)
-        || !token(&m.os)
-        || !token(&m.architecture)
-        || !token(&m.publisher_id)
-        || !text(&m.source_repository)
-        || !text(&m.workflow)
-        || !digest(&m.sbom_digest)
-        || ![m.source_commit, m.sdk_commit]
-            .iter()
-            .all(|s| matches!(s.len(), 40 | 64) && hex(s))
-    {
-        return Err(Error::Invalid);
-    }
+    m.validate()?;
     if kid != m.publisher_key_id
         || kid != c.publisher_kid
         || m.publisher_id != c.publisher
@@ -95,4 +78,68 @@ pub fn verify_package_metadata<'a>(
         bytes: artifact,
         digest: hash,
     })
+}
+
+impl PackageMetadata {
+    pub fn validate(&self) -> Result<(), Error> {
+        let m = self;
+        if m.schema_version != 1
+            || m.module_protocol_version != 1
+            || m.created_at > MAX_INT
+            || !matches!(m.artifact_kind.as_str(), "client" | "module")
+            || !module_id(&m.module_id)
+            || !module_id(&m.profile)
+            || !token(&m.os)
+            || !token(&m.architecture)
+            || !token(&m.publisher_id)
+            || !text(&m.source_repository)
+            || !text(&m.workflow)
+            || !digest(&m.sbom_digest)
+            || ![m.source_commit.as_str(), m.sdk_commit.as_str()]
+                .iter()
+                .all(|s| matches!(s.len(), 40 | 64) && hex(s))
+        {
+            return Err(Error::Invalid);
+        }
+
+        if !token(&m.publisher_key_id)
+            || !digest(&m.package_digest)
+            || !(1..=MAX_INT).contains(&m.byte_length)
+        {
+            return Err(Error::Invalid);
+        }
+        Version::parse(&m.version).map_err(|_| Error::Invalid)?;
+        range(&m.client_version_range)?;
+        range(&m.core_version_range)?;
+        Ok(())
+    }
+    /// v1 has flat ASCII field names, strings and safe nonnegative integers.
+    pub fn canonical(&self) -> Result<Vec<u8>, Error> {
+        self.validate()?;
+        let sorted: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_value(serde_json::to_value(self).map_err(|_| Error::Invalid)?)
+                .map_err(|_| Error::Invalid)?;
+        serde_json::to_vec(&sorted).map_err(|_| Error::Invalid)
+    }
+}
+
+/// Both signatures must cover the identical canonical v1 bytes.
+pub fn verify_marketplace<'a>(
+    publisher: &str,
+    review: &str,
+    artifact: &'a [u8],
+    keys: &KeySet,
+    c: &PackageContext<'_>,
+) -> Result<VerifiedPackage<'a>, Error> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    let verified = verify_package_metadata(publisher, artifact, keys, c)?;
+    let (_, metadata): (_, PackageMetadata) = keys.verify(review, Purpose::Marketplace)?;
+    let expected = B64.encode(metadata.canonical()?);
+    if [publisher, review]
+        .iter()
+        .any(|s| s.split('.').nth(1) != Some(expected.as_str()))
+    {
+        return Err(Error::Binding);
+    }
+    Ok(verified)
 }
