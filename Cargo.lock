@@ -132,6 +132,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "belf-entitlement-ffi"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "belf-entitlement",
+ "semver",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "belf-module-host"
 version = "0.1.0"
 dependencies = [

@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/belf-entitlement-ffi",
     "crates/belf-entitlement",
     "crates/belf-cli",
     "crates/belf-module-host",
