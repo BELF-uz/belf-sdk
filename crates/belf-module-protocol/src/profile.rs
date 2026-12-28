@@ -80,21 +80,45 @@ pub struct ExecutionProfile {
     pub language: String,
     /// The file the host runs. A native sidecar declares either this or
     /// `platforms`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub entrypoint: Option<String>,
     /// Native executables by platform, for languages that compile per OS and
     /// architecture.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub platforms: BTreeMap<String, String>,
     pub transport: ExecutionTransport,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub lifecycle: Option<ServiceLifecycle>,
     /// The package's Dockerfile that BELF CI builds a `saas-service` image from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub dockerfile: Option<String>,
     /// Registry-only compatibility record of a legacy `runtime.kind`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub legacy_runtime_kind: Option<String>,
+}
+
+// Missing fields use serde defaults. A present field must match its wire type,
+// including when the host reads a registry without the manifest schema.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 impl ExecutionProfile {
@@ -308,5 +332,24 @@ mod tests {
     #[test]
     fn current_platform_is_a_known_identifier_or_none() {
         assert!(current_platform().is_none_or(|platform| NATIVE_PLATFORMS.contains(&platform)));
+    }
+
+    #[test]
+    fn omitted_profile_fields_round_trip_but_explicit_nulls_are_invalid() {
+        for original in [profile(ExecutionProfileKind::Worker), native()] {
+            let json = serde_json::to_value(&original).unwrap();
+            assert_eq!(
+                serde_json::from_value::<ExecutionProfile>(json.clone()).unwrap(),
+                original
+            );
+            for field in ["entrypoint", "lifecycle", "dockerfile", "legacyRuntimeKind"] {
+                let mut invalid = json.clone();
+                invalid[field] = serde_json::Value::Null;
+                assert!(
+                    serde_json::from_value::<ExecutionProfile>(invalid).is_err(),
+                    "{field}"
+                );
+            }
+        }
     }
 }
