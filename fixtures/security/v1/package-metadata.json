@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "artifactKind": "module",
+  "moduleId": "calendar",
+  "version": "0.1.0",
+  "profile": "desktop",
+  "os": "windows",
+  "architecture": "x64",
+  "packageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "byteLength": 42,
+  "sourceRepository": "https://example.org/calendar",
+  "sourceCommit": "1111111111111111111111111111111111111111",
+  "sdkCommit": "2222222222222222222222222222222222222222222222222222222222222222",
+  "moduleProtocolVersion": 1,
+  "clientVersionRange": ">=1.0.0 <2.0.0",
+  "coreVersionRange": ">=1.0.0 <2.0.0",
+  "publisherId": "fixture",
+  "publisherKeyId": "fixture-publisher",
+  "sbomDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "workflow": "fixture-build",
+  "createdAt": 1797800000
+}

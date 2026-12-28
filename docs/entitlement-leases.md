@@ -3,7 +3,8 @@
 ## Integration status
 
 This SDK revision describes module capabilities and execution profiles.
-It supplies no commercial lease verifier or production key configuration.
+The [Rust verifier](../crates/belf-entitlement/README.md) is available for contract testing.
+Production signing keys and enrollment are not configured.
 There is no lease issuance or activation step in the Calendar walkthrough.
 
 ## Host responsibilities

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "iss": "https://cloud.belf.uz",
+  "aud": "belf-native-module",
+  "jti": "lease-1",
+  "organizationId": "org-1",
+  "deviceId": "device-1",
+  "deviceKeyThumbprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "principal": {
+    "kind": "device",
+    "id": "principal-1",
+    "assignmentVersion": 7
+  },
+  "iat": 1797800000,
+  "nbf": 1797800000,
+  "exp": 1797886400,
+  "offlineGraceSeconds": 86400,
+  "modules": [
+    {
+      "id": "calendar",
+      "versionRange": ">=0.1.0 <1.0.0",
+      "packageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "permissions": [
+        "calendar.read"
+      ],
+      "limits": {}
+    }
+  ]
+}
