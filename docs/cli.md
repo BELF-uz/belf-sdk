@@ -23,6 +23,7 @@ belf module validate [path] [--format human|json]
 belf module check [path] [--format human|json]
 belf module test [path]
 belf module package [path] [--output <directory>]
+belf package verify --artifact <archive> --metadata <envelopes.json> --keys <trusted.json>
 belf registry build --modules-dir <directory> --output <file>
 belf doctor
 ```
@@ -269,3 +270,11 @@ not install or modify a toolchain.
 
 Use the stable codes in [Diagnostic codes](reference/diagnostic-codes.md) rather
 than parsing English diagnostic messages.
+
+## `belf package verify`
+
+On a Unix release runner, pass three regular files without symlinks or
+parent traversal. Supply the [trusted target and public keys](packaging-and-publishing.md#promotion-inputs)
+from host configuration. The metadata file contains detached compact JWS
+strings. Success prints the verified digest. A nonzero exit stops promotion.
+This command never extracts, signs or installs an archive.

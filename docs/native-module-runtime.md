@@ -281,3 +281,10 @@ employee endpoint does not need Cargo or this helper.
 See [Module Protocol v1](module-protocol-v1.md),
 [Backend host integration](backend-host.md), and [Security model](security.md)
 for the surrounding contract, authorization, and trust boundaries.
+
+## Paid commands
+
+Inside the module, verify the [lease and device proof](entitlement-leases.md#contracts-and-verification-order)
+before collection or paid commands. Recheck expiry on long-lived sessions.
+Stop new work on denial, preserve accepted customer data and give the host
+the error category without the signed token.

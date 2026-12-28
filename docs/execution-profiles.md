@@ -115,7 +115,7 @@ compare the generated file with a fresh build before updating consumers.
 ## Reproducing the reference registry
 
 The following snapshot covers the SDK execution-profile contract. It is
-independent of the future commercial signing and lease conformance vectors.
+independent of the [lease conformance handoff](entitlement-leases.md#conformance-handoff).
 
 - SDK commit `c307aac6b70dcef2e3d823345a5ab49b07819f3d4ee5fc3afbecf545108b7171`
 - Manifest schema SHA-256 `35570a53d908601efbc99d0f0adaf72e7d16925e5cdc5e23f8e5f50aaf515ece`
