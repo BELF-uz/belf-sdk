@@ -169,3 +169,11 @@ evidence without taking down unrelated BELF functions. Record package hash,
 module version, client version, affected organizations, runtime health, and
 relevant message IDs. Recovery uses a reviewed forward fix and controlled
 replay, not deletion of audit or idempotency records.
+
+## Release trust
+
+Separate lease, device, publisher, BELF review and organization keys.
+Apply [channel policy](packaging-and-publishing.md#promotion-inputs) before
+installation. Never accept test vectors as trust roots. Deny access on
+[verification errors](entitlement-leases.md#contracts-and-verification-order)
+without logging tokens, proofs or customer data.

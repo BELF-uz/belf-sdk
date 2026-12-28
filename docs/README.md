@@ -89,3 +89,6 @@ Marketplace signing, remote attestation, database execution, and host-specific
 sandbox implementation remain responsibilities of the deployment and release
 systems. The SDK validates inputs and produces the artifacts those systems
 consume.
+
+Release engineers should pin the [commercial contract checksums](entitlement-leases.md#conformance-handoff)
+and provision [package trust inputs](packaging-and-publishing.md#promotion-inputs) independently.

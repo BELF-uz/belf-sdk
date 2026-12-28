@@ -265,3 +265,10 @@ data, and frontend isolation.
 `belf module check` adds documentation, required test layers, denial coverage,
 and generated-file hash checks. Testing and packaging always use the strict
 level. See [CLI reference](cli.md) and [Diagnostic codes](reference/diagnostic-codes.md).
+
+## Commercial identity
+
+Use the immutable module ID and a declared profile ID in
+[promotion metadata](packaging-and-publishing.md#promotion-inputs).
+Keep prices, plans, tariffs, provider IDs and subscription states in the
+server catalog. Profile selection alone cannot grant access.

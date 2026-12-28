@@ -139,3 +139,46 @@ the review appropriate to its changes.
 
 See [Security model](security.md) for runtime trust boundaries and
 [Testing](testing.md) for the release gate.
+
+## Promotion inputs
+
+Call `package_module_with_metadata(module_root, output, context)` in release CI.
+Supply a PackageBuildContext with profile ID, OS, architecture, source repository,
+full lowercase source and SDK commits (40 or 64 hex digits), publisher and key
+IDs, SBOM digest, workflow identity and fixed creation time in Unix seconds.
+The SDK derives module identity, compatibility, size and digest from the
+manifest and archive. PackageResult.metadata holds the unsigned bytes.
+Sign those bytes unchanged. The flat v1 JSON has sorted ASCII field names,
+compact UTF-8 serialization and integer numbers. Keep private keys outside
+the module CLI. Verify source, SBOM and workflow provenance separately.
+
+For Marketplace the metadata file has two strings, `publisher` and `belf`.
+Each is compact ES256 JWS with typ `belf-package-metadata-v1`. Both payloads
+must equal the canonical bytes. Use separate enrolled keys. For Enterprise,
+replace `belf` with `organizationPolicy`, a signed organization policy
+authorizing the publisher key for at most 900 seconds. Use the matching
+channel object with kind `enterprise`, organization, issuer and audience.
+
+The trusted file extends a public JWKS with explicit target pins. The
+following shows its shape. Replace the coordinate labels with unpadded
+base64url encodings of the respective 32-byte public coordinates.
+
+```json
+{
+  "keys": [
+    {"kid":"studio-1","role":"publisher","kty":"EC","crv":"P-256","alg":"ES256","x":"studio-x","y":"studio-y"},
+    {"kid":"review-1","role":"belf","kty":"EC","crv":"P-256","alg":"ES256","x":"review-x","y":"review-y"}
+  ],
+  "moduleId":"calendar","version":"0.1.0","profile":"api",
+  "os":"linux","architecture":"x64","client":"1.5.0","core":"1.2.0",
+  "publisherId":"studio","publisherKeyId":"studio-1",
+  "channel":{"kind":"marketplace"}
+}
+```
+
+For Enterprise supply the selected organization's active root with role
+`organization` instead of the review key. Never accept the trust file from
+the artifact. Pin the approved version to prevent downgrades. The Unix CLI
+limits each JSON file to 256 KiB and the archive to 512 MiB. A verified
+path can change later. Install from the same verified bytes or revalidate
+the exact bytes used by the installer.

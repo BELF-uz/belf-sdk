@@ -53,3 +53,6 @@ makes no upload. The [authoring guide](docs/module-authoring.md) explains
 how to add a route, tests and a dependency. See the [CLI reference](docs/cli.md)
 for options, [contribution guide](CONTRIBUTING.md) for checks and
 [security policy](SECURITY.md) for private reporting.
+
+For signed commercial modules start with the [conformance handoff](docs/entitlement-leases.md#conformance-handoff)
+and [promotion inputs](docs/packaging-and-publishing.md#promotion-inputs).

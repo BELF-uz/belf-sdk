@@ -163,6 +163,7 @@ fn cli_and_schema_references_match_the_shipped_surface() {
         "belf module check",
         "belf module test",
         "belf module package",
+        "belf package verify",
         "belf registry build",
         "belf doctor",
     ] {
@@ -284,5 +285,63 @@ fn calendar_profile_example_migrates_the_documented_manifest() {
     assert_eq!(
         normalized.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
         ["cloud", "desktop", "panel"]
+    );
+}
+
+#[test]
+fn commercial_contracts_are_pinned_and_documented() {
+    use sha2::{Digest, Sha256};
+    let root = repository_root();
+    let guide = fs::read_to_string(root.join("docs/entitlement-leases.md")).unwrap();
+    let profiles = fs::read_to_string(root.join("docs/execution-profiles.md")).unwrap();
+    for name in ["native-sidecar", "worker", "saas-service", "web-extension"] {
+        assert!(profiles.contains(name), "missing {name}");
+    }
+    for code in [
+        "Invalid",
+        "Header",
+        "Key",
+        "Signature",
+        "Time",
+        "Binding",
+        "Replay",
+        "Artifact",
+    ] {
+        assert!(guide.contains(&format!("`{code}`")), "missing {code}");
+    }
+    let lock = fs::read_to_string(root.join("fixtures/security/v1.sha256")).unwrap();
+    let mut expected = BTreeSet::new();
+    for entry in fs::read_dir(root.join("fixtures/security/v1")).unwrap() {
+        let path = entry.unwrap().path();
+        expected.insert(
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/"),
+        );
+    }
+    for kind in [
+        "device-proof",
+        "entitlement-lease",
+        "organization-trust-policy",
+        "package-metadata",
+    ] {
+        let path = format!("protocol/{kind}-v1.schema.json");
+        assert!(guide.contains(&path), "missing {path}");
+        expected.insert(path);
+    }
+    let mut actual = String::new();
+    for path in expected {
+        let hash = Sha256::digest(fs::read(root.join(&path)).unwrap());
+        actual.push_str(&format!("{hash:x}  {path}\n"));
+    }
+    assert_eq!(lock, actual, "fixture or schema changed");
+    let digest = format!("{:x}", Sha256::digest(lock.as_bytes()));
+    assert!(guide.contains(&digest), "update handoff digest");
+    assert!(
+        Regex::new(r"SDK commit `[a-f0-9]{64}`")
+            .unwrap()
+            .is_match(&guide)
     );
 }

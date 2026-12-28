@@ -279,3 +279,10 @@ shim, which will implement that interface.
 - Frontend requests use `api.js`; `ru` and `en` are in parity.
 - All active layers and denial cases have tests.
 - Generation, strict checking, tests, and packaging succeed from a clean tree.
+
+## Preparing a commercial module
+
+Choose a [profile](execution-profiles.md) supported by the target host.
+Use the preset and language options in the [CLI](cli.md) and declare
+additional profiles in the manifest. Test locally with the shared vectors
+before sending the unsigned package to [release CI](packaging-and-publishing.md#promotion-inputs).

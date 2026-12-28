@@ -217,3 +217,10 @@ explicit host adapter.
 For host implementation details, see
 [Native module runtime](native-module-runtime.md),
 [Backend host integration](backend-host.md), and [Security model](security.md).
+
+## Signed authorization inputs
+
+The [four signed contracts](entitlement-leases.md#contracts-and-verification-order)
+use compact JWS. Preserve the received signing input exactly. Authenticate
+the grant before processing a paid command. An ordinary protocol envelope
+cannot replace a device proof.
